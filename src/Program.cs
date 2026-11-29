@@ -1,0 +1,212 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+namespace Ps2KeymapTool
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            if (!Directory.Exists(Path.Combine(baseDir, "tools")) && Directory.Exists(Path.Combine(baseDir, "..", "tools")))
+                baseDir = Path.GetFullPath(Path.Combine(baseDir, ".."));
+            DeviceBridge.BaseDir = baseDir;
+
+            if (Array.Exists(args, a => a == "--selftest"))
+            {
+                SelfTest();
+                return;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            try
+            {
+                Application.Run(new MainForm());
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    File.WriteAllText(Path.Combine(Path.GetTempPath(), "ps2kt_gui_error.txt"),
+                        ex.GetType().FullName + Environment.NewLine + ex.Message + Environment.NewLine + ex.StackTrace,
+                        Encoding.UTF8);
+                }
+                catch { }
+                throw;
+            }
+        }
+
+        private static void SelfTest()
+        {
+            KeyCatalog.Load(Path.Combine(DeviceBridge.BaseDir, "data"));
+            KeymapModel m = new KeymapModel();
+            m.Bytes[0, 0] = 41;
+            m.Bytes[5, 3] = 58;
+            string tmp = Path.Combine(Path.GetTempPath(), "ps2kt_selftest.json");
+            m.SaveJson(tmp);
+            KeymapModel n = KeymapModel.LoadJson(tmp);
+            if (n.Bytes[0, 0] != 41 || n.Bytes[5, 3] != 58) throw new Exception("JSON 往返失败: " + n.Bytes[0, 0] + "," + n.Bytes[5, 3]);
+            string hex = Path.Combine(Path.GetTempPath(), "ps2kt_selftest.hex");
+            IntelHex.WriteSegments(hex, new System.Collections.Generic.KeyValuePair<int, byte[]>(0x6600, m.ToFlashBytes()));
+            if (!File.Exists(hex) || new FileInfo(hex).Length < 20) throw new Exception("HEX 导出失败");
+
+            QuickMacroModel q = new QuickMacroModel();
+            q.Macros[0].Add(new QuickMacroEvent(0x4F, true));
+            q.Macros[0].Add(new QuickMacroEvent(0x4F, false));
+            q.Macros[ProtocolConstants.QuickMacroCount - 1].Add(new QuickMacroEvent(0x28, true));
+            q.Macros[ProtocolConstants.QuickMacroCount - 1].Add(new QuickMacroEvent(0x28, false));
+            q.SyncBytes();
+            string qtmp = Path.Combine(Path.GetTempPath(), "ps2kt_qmacro.json");
+            q.SaveJson(qtmp);
+            QuickMacroModel qn = QuickMacroModel.LoadJson(qtmp);
+            if (qn.Bytes[0] != 0x4F || qn.Bytes[11 * ProtocolConstants.QuickMacroLength + 1] != 0x28)
+                throw new Exception("快速宏 JSON 往返失败");
+
+            CustomMacroModel c = new CustomMacroModel();
+            c.Macros[0].Add(new MacroEvent(0x3B, true, 5));
+            c.Macros[0].Add(new MacroEvent(0x3B, false, 0));
+            c.Macros[11].Add(new MacroEvent(0x28, true, 12));
+            CustomMacroModel cn = CustomMacroModel.FromBytes(c.ToBytes());
+            if (cn.Macros[0][0].KeyCode != 0x3B || !cn.Macros[0][0].IsDown || cn.Macros[0][0].DelayTenths != 5)
+                throw new Exception("自定义宏往返失败");
+            if (cn.Macros[11][0].KeyCode != 0x28 || cn.Macros[11][0].DelayTenths != 12)
+                throw new Exception("自定义宏末位宏往返失败");
+
+            KeymapModel order = new KeymapModel();
+            order.Bytes[19, 2] = 77;
+            order.Bytes[40, 3] = 99;
+            byte[] layerMajor = order.ToReadBackBytes();
+            KeymapModel order2 = KeymapModel.FromReadBack(layerMajor);
+            if (order2.Bytes[19, 2] != 77 || order2.Bytes[40, 3] != 99)
+                throw new Exception("键位层主序往返失败");
+
+            // 宏编辑器往返：板内字节 → 动作行 → 板内字节，必须逐字节一致。
+            // 固件按出现顺序判定按下/松开，bit7 原样保留（这里故意全写 1，模拟官方样例）。
+            byte[] sample = new byte[ProtocolConstants.CustomMacroBytes];
+            sample[0] = 4; sample[1] = 0x80;      // 点按 A，做完等 0.3 秒（真板数据：延迟挂在松开那一格）
+            sample[2] = 4; sample[3] = 0x83;
+            sample[4] = 103; sample[5] = 0x80;    // 按下 Ctrl
+            sample[6] = 22; sample[7] = 0x80;     // 点按 S
+            sample[8] = 22; sample[9] = 0x81;
+            sample[10] = 103; sample[11] = 0x80;  // 松开 Ctrl
+            int base2 = ProtocolConstants.CustomMacroLength;
+            sample[base2] = 8; sample[base2 + 1] = 0x80;   // 第二个宏：点按 E ×2
+            sample[base2 + 2] = 8; sample[base2 + 3] = 0x80;
+            sample[base2 + 4] = 8; sample[base2 + 5] = 0x80;
+            sample[base2 + 6] = 8; sample[base2 + 7] = 0x82;
+            CustomMacroModel sm = CustomMacroModel.FromBytes(sample);
+            List<MacroStep> s0 = MacroStep.FromEvents(sm.Macros[0], true);
+            if (s0.Count != 4 || s0[0].Mode != MacroStep.ModeTap || s0[0].DelayTenths != 3 || s0[1].Mode != MacroStep.ModeDown || s0[3].Mode != MacroStep.ModeUp)
+                throw new Exception("自定义宏动作合成失败: " + s0.Count);
+            // 按下那一格自带延时的，不能合成点按（否则会丢延迟），应拆成两行
+            List<MacroEvent> slow = new List<MacroEvent>();
+            slow.Add(new MacroEvent(4, true, 7));
+            slow.Add(new MacroEvent(4, false, 0));
+            if (MacroStep.FromEvents(slow, true).Count != 2) throw new Exception("慢按压不应合成点按");
+            List<MacroStep> s1 = MacroStep.FromEvents(sm.Macros[1], true);
+            if (s1.Count != 2 || s1[0].DelayTenths != 0 || s1[1].DelayTenths != 2)
+                throw new Exception("自定义宏延时解析失败");
+            byte[] backSample = sm.ToBytes();
+            for (int i = 0; i < sample.Length; i++)
+                if (sample[i] != backSample[i]) throw new Exception("自定义宏原样往返失败 @" + i);
+
+            // 新建动作展开成事件：点按 Ctrl+V ×2 = Ctrl↓ (V↓ V↑)×2 Ctrl↑，共 6 步
+            MacroStep chord = new MacroStep(25, MacroStep.ModeTap, 2, 3, true, Ps2Keys.LCtl);
+            List<MacroEvent> ev = chord.ToEvents();
+            if (ev.Count != 6 || ev[0].KeyCode != 103 || !ev[0].IsDown || ev[1].KeyCode != 25 || ev[2].IsDown || ev[5].IsDown || ev[5].KeyCode != 103 || ev[2].DelayTenths != 3)
+                throw new Exception("组合键展开失败: " + ev.Count);
+            List<MacroStep> reparsed = MacroStep.FromEvents(ev, true);
+            if (reparsed.Count != 4 || reparsed[1].Caption.Contains("Ctrl"))
+                throw new Exception("组合键回读应拆成 Ctrl按下 / 点按V / 点按V / Ctrl松开");
+
+            // 快速宏：板内 576 字节 → 行 → 576 字节
+            QuickMacroModel qr = new QuickMacroModel();
+            qr.Bytes[0] = 103; qr.Bytes[1] = 25; qr.Bytes[2] = 25; qr.Bytes[3] = 103;
+            qr.Bytes[48] = 40; qr.Bytes[49] = 40;
+            QuickMacroModel qp = QuickMacroModel.FromReadBack(qr.Bytes);
+            List<MacroStep> q0 = MacroStep.FromQuick(qp.Macros[0]);
+            List<MacroStep> q1 = MacroStep.FromQuick(qp.Macros[1]);
+            if (q0.Count != 3 || q1.Count != 1 || q1[0].Caption.Contains("点按") == false)
+                throw new Exception("快速宏动作合成失败");
+            qp.Macros[0] = MacroStep.ToQuick(q0);
+            qp.Macros[1] = MacroStep.ToQuick(q1);
+            qp.SyncBytes();
+            for (int i = 0; i < qr.Bytes.Length; i++)
+                if (qr.Bytes[i] != qp.Bytes[i]) throw new Exception("快速宏原样往返失败 @" + i);
+
+            int vkIdx;
+            if (!Ps2Keys.TryFromVirtualKey((int)Keys.V, false, out vkIdx) || vkIdx != 25) throw new Exception("虚拟键 V 映射失败");
+            if (!Ps2Keys.TryFromVirtualKey((int)Keys.Enter, true, out vkIdx) || vkIdx != 88) throw new Exception("小键盘回车映射失败");
+            int chIdx; bool sh;
+            if (!Ps2Keys.TryFromChar('A', out chIdx, out sh) || chIdx != 4 || !sh) throw new Exception("字符 A 映射失败");
+            if (!Ps2Keys.TryFromChar('?', out chIdx, out sh) || chIdx != 56 || !sh) throw new Exception("字符 ? 映射失败");
+            if (!Ps2Keys.TryFromChar('1', out chIdx, out sh) || chIdx != 30 || sh) throw new Exception("字符 1 映射失败（1..9=30..38, 0=39)");
+            if (!Ps2Keys.TryFromChar('0', out chIdx, out sh) || chIdx != 39) throw new Exception("字符 0 映射失败");
+            if (!Ps2Keys.TryFromVirtualKey((int)Keys.D1, false, out vkIdx) || vkIdx != 30) throw new Exception("虚拟键 1 映射失败");
+
+            // 真板备份文件（存在时）：原样打开编辑器再保存，字节必须完全一致
+            VerifyBackupRoundTrip(Path.Combine(DeviceBridge.BaseDir, "..", "logs"));
+
+            Console.WriteLine("selftest ok");
+        }
+
+        private static void VerifyBackupRoundTrip(string logs)
+        {
+            try
+            {
+                string cm = Path.Combine(logs, "flash_test", "custommacro_roundtrip.hex");
+                if (File.Exists(cm))
+                {
+                    byte[] raw = ReadIntelHex(cm, ProtocolConstants.CustomMacroAddress, ProtocolConstants.CustomMacroBytes);
+                    CustomMacroModel m = CustomMacroModel.FromBytes(raw);
+                    for (int i = 0; i < m.Macros.Length; i++)
+                        m.Macros[i] = MacroStep.ToEvents(MacroStep.FromEvents(m.Macros[i], true));
+                    byte[] back = m.ToBytes();
+                    for (int i = 0; i < raw.Length; i++)
+                        if (raw[i] != back[i]) throw new Exception("真板自定义宏备份往返失败 @" + i);
+                    Console.WriteLine("backup custommacro roundtrip ok (" + raw.Length + " bytes)");
+                }
+                string qm = Path.Combine(logs, "qmacro_before.hex");
+                if (File.Exists(qm))
+                {
+                    byte[] raw = Hex.ToBytes(File.ReadAllText(qm).Trim());
+                    QuickMacroModel m = QuickMacroModel.FromReadBack(raw);
+                    for (int i = 0; i < m.Macros.Length; i++)
+                        m.Macros[i] = MacroStep.ToQuick(MacroStep.FromQuick(m.Macros[i]));
+                    m.SyncBytes();
+                    for (int i = 0; i < raw.Length; i++)
+                        if (raw[i] != m.Bytes[i]) throw new Exception("真板快速宏备份往返失败 @" + i);
+                    Console.WriteLine("backup qmacro roundtrip ok (" + raw.Length + " bytes)");
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new Exception("备份往返: " + ex.Message, ex);
+            }
+        }
+
+        private static byte[] ReadIntelHex(string path, int address, int length)
+        {
+            byte[] mem = new byte[length];
+            foreach (string line in File.ReadAllLines(path))
+            {
+                string s = line.Trim();
+                if (s.Length < 11 || s[0] != ':') continue;
+                int count = Convert.ToInt32(s.Substring(1, 2), 16);
+                int addr = Convert.ToInt32(s.Substring(3, 4), 16);
+                int type = Convert.ToInt32(s.Substring(7, 2), 16);
+                if (type != 0) continue;
+                for (int i = 0; i < count; i++)
+                {
+                    int pos = addr + i - address;
+                    if (pos >= 0 && pos < length) mem[pos] = Convert.ToByte(s.Substring(9 + i * 2, 2), 16);
+                }
+            }
+            return mem;
+        }
+    }
+}
