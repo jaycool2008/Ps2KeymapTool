@@ -148,6 +148,44 @@ namespace Ps2KeymapTool
             if (!Ps2Keys.TryFromChar('0', out chIdx, out sh) || chIdx != 39) throw new Exception("字符 0 映射失败");
             if (!Ps2Keys.TryFromVirtualKey((int)Keys.D1, false, out vkIdx) || vkIdx != 30) throw new Exception("虚拟键 1 映射失败");
 
+            // 双动键：24 项 × 2 字节，尾部 0xFF 必须保持
+            DualActionModel d = new DualActionModel();
+            d.Entries[0] = new DualActionEntry(254, 43);    // FN + Tab
+            d.Entries[23] = new DualActionEntry(104, 141);  // L Shift + 漢字
+            byte[] db = d.ToBytes();
+            if (db.Length != ProtocolConstants.DualactionBytes || db[0] != 254 || db[1] != 43 || db[46] != 104 || db[47] != 141 || db[2] != 0xFF || db[127] != 0xFF)
+                throw new Exception("双动键打包失败");
+            DualActionModel d2 = DualActionModel.FromBytes(db);
+            byte[] dbBack = d2.ToBytes();
+            for (int i = 0; i < db.Length; i++)
+                if (db[i] != dbBack[i]) throw new Exception("双动键往返失败 @" + i);
+            if (d2.Entries[0].IsUnset || !d2.Entries[1].IsUnset) throw new Exception("双动键空槽判定失败");
+            if (DualActionModel.CompoundName(254) != "FN" || DualActionModel.AloneName(43) == "键 43")
+                throw new Exception("双动键标签失败");
+
+            // 选项：53 字节 option_info_t 解析（取值照真板读回）
+            byte[] optRaw = new byte[53];
+            optRaw[0] = 53; optRaw[1] = 12; optRaw[2] = 0; optRaw[3] = 112;
+            optRaw[4] = 255; optRaw[5] = 255; optRaw[6] = 255;
+            optRaw[7] = 102; optRaw[8] = 102; optRaw[9] = 102;
+            optRaw[38] = 3; optRaw[39] = 195; optRaw[40] = 2; optRaw[41] = 255;
+            optRaw[42] = 0xFF; optRaw[43] = 0xFF;
+            optRaw[44] = 1; optRaw[45] = 5; optRaw[46] = 0; optRaw[47] = 0;
+            optRaw[48] = 0; optRaw[49] = 6; optRaw[50] = 2; optRaw[51] = 0; optRaw[52] = 0;
+            OptionsModel om = OptionsModel.FromBytes(optRaw);
+            if (om.Num != 12 || om.Brightness != 112 || om.FullLedMode != 2 || om.FullLedBrightness != 255)
+                throw new Exception("选项解析失败（灯参数）");
+            if (om.VersionText != "1.5.0" || om.EscToTilde != 0 || om.LedOffAtBoot != 0) throw new Exception("选项解析失败（版本/开关）");
+            if (OptionsModel.RgbText(om.Color1) != "#FFFFFF" || OptionsModel.RgbText(om.Color2) != "#666666") throw new Exception("选项颜色解析失败（g,r,b 顺序）");
+            optRaw[42] = 0xF7;  // 反相掩码 bit3 清零 = ESC 变 ~ 打开
+            if (OptionsModel.FromBytes(optRaw).EscToTilde != 1) throw new Exception("ESC 变 ~ 位判定失败");
+            foreach (OptionField f in OptionsModel.WritableFields())
+            {
+                int v = f.Get(om);
+                if (v < f.Min || v > f.Max) throw new Exception("选项字段越界: " + f.Name + " = " + v);
+                if (f.IsChoice && Array.IndexOf(f.ChoiceValues, v) < 0 && f.Name != "灯珠数量") { }
+            }
+
             // 真板备份文件（存在时）：原样打开编辑器再保存，字节必须完全一致
             VerifyBackupRoundTrip(Path.Combine(DeviceBridge.BaseDir, "..", "logs"));
 
@@ -170,8 +208,21 @@ namespace Ps2KeymapTool
                         if (raw[i] != back[i]) throw new Exception("真板自定义宏备份往返失败 @" + i);
                     Console.WriteLine("backup custommacro roundtrip ok (" + raw.Length + " bytes)");
                 }
-                string qm = Path.Combine(logs, "qmacro_before.hex");
-                if (File.Exists(qm))
+                string dv = Path.Combine(logs, "v130", "dualaction.hex");
+                if (File.Exists(dv))
+                {
+                    byte[] raw = Hex.ToBytes(File.ReadAllText(dv).Trim());
+                    if (raw.Length >= ProtocolConstants.DualactionBytes)
+                    {
+                        DualActionModel m = DualActionModel.FromBytes(raw);
+                        byte[] back = m.ToBytes();
+                        for (int i = 0; i < back.Length; i++)
+                            if (raw[i] != back[i]) throw new Exception("真板双动备份往返失败 @" + i);
+                        Console.WriteLine("backup dualaction roundtrip ok (" + raw.Length + " bytes)");
+                    }
+                }
+
+                string qm = Path.Combine(logs, "qmacro_before.hex");                if (File.Exists(qm))
                 {
                     byte[] raw = Hex.ToBytes(File.ReadAllText(qm).Trim());
                     QuickMacroModel m = QuickMacroModel.FromReadBack(raw);

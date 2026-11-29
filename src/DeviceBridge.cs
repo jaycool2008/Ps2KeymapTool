@@ -54,6 +54,12 @@ namespace Ps2KeymapTool
             r.Stdout = outSb.ToString();
             r.Stderr = errSb.ToString();
             ParseJson(r);
+            // 写类命令（-option / -led / -uqmacro）的 JSON 在 stderr 上，stdout 是空的
+            if (!r.Ok && r.Message == null && r.Stderr.Trim().StartsWith("{"))
+            {
+                r.Stdout = r.Stderr;
+                ParseJson(r);
+            }
             return r;
         }
 
@@ -99,18 +105,37 @@ namespace Ps2KeymapTool
 
         public static BridgeResult ReadKeymap() { return Run("-getKeymap", 4000); }
         public static BridgeResult ReadMacro() { return Run("-getMacro", 4000); }
-        public static BridgeResult ReadDualaction() { return Run("-getDualaction", 4000); }
+        public static BridgeResult ReadDualaction() { return Run("-dualaction", 4000); }
         public static BridgeResult ReadQuickMacro() { return Run("-qmacro", 4000); }
         public static BridgeResult ReadLedInfo() { return Run("-getLedInfo", 4000); }
+
+        /// <summary>option_info_t 整块（53 字节），-info 与 -getLedInfo 等价。</summary>
+        public static BridgeResult ReadOptions() { return Run("-info", 4000); }
 
         public static BridgeResult WriteQuickMacro(string hexData)
         {
             return Run("-uqmacro " + hexData, 8000);
         }
 
+        /// <summary>index/value 都是十进制（实测：-option 130 1 能把 ESC 变 ~ 打开）。</summary>
         public static BridgeResult SetOption(int index, int value)
         {
-            return Run("-option " + index.ToString("X2") + " " + value.ToString("X2"), 4000);
+            return Run("-option " + index.ToString() + " " + value.ToString(), 4000);
+        }
+
+        /// <summary>
+        /// 单个颜色。gbmgr 的 -led color 必须写 3 个字节，而固件字节顺序是 g,r,b，
+        /// 所以这里按 R,G,B 传入、内部换成 G,R,B 发送（实测 color 3 10 20 30 → 字节 10,20,30）。
+        /// </summary>
+        public static BridgeResult SetColor(int index, int r, int g, int b)
+        {
+            return Run("-led color " + index.ToString() + " " + g.ToString() + " " + r.ToString() + " " + b.ToString(), 5000);
+        }
+
+        /// <summary>按键色（RGB 按键联动用），实测 -led keycolor 1 R G B 生效。</summary>
+        public static BridgeResult SetKeyColor(int r, int g, int b)
+        {
+            return Run("-led keycolor 1 " + g.ToString() + " " + r.ToString() + " " + b.ToString(), 5000);
         }
 
         public static BridgeResult ToggleBootmapper() { return Run("-bootmapper", 4000); }

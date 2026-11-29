@@ -8,16 +8,19 @@ namespace Ps2KeymapTool
 {
     public class MainForm : Form
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
 
         private KeymapModel _model = new KeymapModel();
         private QuickMacroModel _qmacro = new QuickMacroModel();
         private CustomMacroModel _customMacros = new CustomMacroModel();
-        private byte[] _dual;
+        private DualActionModel _dualModel = new DualActionModel();
+        private OptionsModel _options;
         private int _layer;
         private int _selected = -1;
         private int _customIndex;
         private int _quickIndex;
+        private int _dualIndex;
+        private bool _dualLoaded;
 
         private Label _versionLabel;
         private Label _statusLabel;
@@ -28,6 +31,8 @@ namespace Ps2KeymapTool
         private Panel _keyPanel;
         private Panel _customPanel;
         private Panel _quickPanel;
+        private Panel _dualPanel;
+        private Panel _optionsPanel;
         private Panel _logPanel;
         private Button[] _tabButtons;
 
@@ -40,6 +45,18 @@ namespace Ps2KeymapTool
         private ListView _quickList;
         private Label _quickCountLabel;
         private Label _quickSummary;
+
+        private ListView _dualList;
+        private ComboBox _dualCompoundCombo;
+        private ComboBox _dualAloneCombo;
+        private Label _dualSummary;
+        private Label _dualUsage;
+
+        private List<OptionField> _optionFields;
+        private List<KeyValuePair<OptionField, Control>> _optionControls = new List<KeyValuePair<OptionField, Control>>();
+        private Label _optionVersionLabel;
+        private TextBox[] _colorEdits;
+        private Panel[] _optionSwatches;
 
         private static readonly Color Bg = ColorTranslator.FromHtml("#F6F4EF");
         private static readonly Color Surface = ColorTranslator.FromHtml("#FFFFFF");
@@ -69,15 +86,21 @@ namespace Ps2KeymapTool
             _keyPanel = CreateContentPanel();
             _customPanel = CreateContentPanel();
             _quickPanel = CreateContentPanel();
+            _dualPanel = CreateContentPanel();
+            _optionsPanel = CreateContentPanel();
             _logPanel = CreateContentPanel();
             Controls.Add(_keyPanel);
             Controls.Add(_customPanel);
             Controls.Add(_quickPanel);
+            Controls.Add(_dualPanel);
+            Controls.Add(_optionsPanel);
             Controls.Add(_logPanel);
 
             BuildKeyTab(_keyPanel);
             BuildCustomTab(_customPanel);
             BuildQuickTab(_quickPanel);
+            BuildDualTab(_dualPanel);
+            BuildOptionsTab(_optionsPanel);
 
             _log = new TextBox();
             _log.Dock = DockStyle.Fill;
@@ -102,7 +125,7 @@ namespace Ps2KeymapTool
             tabFlow.WrapContents = false;
             tabBar.Controls.Add(tabFlow);
 
-            string[] tabNames = { "键位", "自定义宏", "快速宏", "日志" };
+            string[] tabNames = { "键位", "双动键", "自定义宏", "快速宏", "选项", "日志" };
             _tabButtons = new Button[tabNames.Length];
             for (int i = 0; i < tabNames.Length; i++)
             {
@@ -147,6 +170,7 @@ namespace Ps2KeymapTool
             AddToolButton(flow, "读取自定义宏", delegate { ReadMacro(); });
             AddToolButton(flow, "读取双动", delegate { ReadDual(); });
             AddToolButton(flow, "读取快速宏", delegate { ReadQuickMacro(); });
+            AddToolButton(flow, "读取选项", delegate { ReadOptions(); });
             AddToolButton(flow, "保存键位", delegate { SaveJson(); });
             AddToolButton(flow, "打开键位", delegate { LoadJson(); });
             AddToolButton(flow, "导出 Flash HEX", delegate { ExportHex(); });
@@ -159,6 +183,7 @@ namespace Ps2KeymapTool
             RefreshGrid();
             RefreshCustom();
             RefreshQuick();
+            RefreshDual();
             SwitchTab(0);
         }
 
@@ -408,6 +433,258 @@ namespace Ps2KeymapTool
             editor.Controls.Add(note);
         }
 
+        private void BuildDualTab(Panel page)
+        {
+            Panel[] panels = NewSplit(page, 560);
+            Panel left = panels[0];
+            Panel right = panels[1];
+
+            Panel listHead = new Panel();
+            listHead.Dock = DockStyle.Top;
+            listHead.Height = 42;
+            listHead.BackColor = Surface;
+            left.Controls.Add(listHead);
+
+            Label headLabel = MakeLabel("Dual Act 1-24（24 项）");
+            headLabel.Location = new Point(16, 12);
+            listHead.Controls.Add(headLabel);
+
+            Label headNote = MakeLabel("在「键位」页把某个键设成 Dual ActN 才会生效");
+            headNote.ForeColor = Muted;
+            headNote.Location = new Point(196, 12);
+            listHead.Controls.Add(headNote);
+
+            _dualList = new ListView();
+            _dualList.View = View.Details;
+            _dualList.FullRowSelect = true;
+            _dualList.GridLines = false;
+            _dualList.BorderStyle = BorderStyle.None;
+            _dualList.BackColor = Surface;
+            _dualList.ForeColor = Ink;
+            _dualList.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+            _dualList.HideSelection = false;
+            _dualList.SmallImageList = new ImageList();
+            _dualList.SmallImageList.ImageSize = new Size(1, 26);
+            _dualList.Columns.Add("序号", 62);
+            _dualList.Columns.Add("组合键", 130);
+            _dualList.Columns.Add("单按", 150);
+            _dualList.Columns.Add("被使用的键", 200);
+            _dualList.Location = new Point(0, 42);
+            _dualList.Size = new Size(left.ClientSize.Width, left.ClientSize.Height - 42);
+            _dualList.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _dualList.SelectedIndexChanged += delegate { LoadDualSelection(); };
+            left.Controls.Add(_dualList);
+
+            Panel editor = new Panel();
+            editor.Dock = DockStyle.Fill;
+            editor.BackColor = Surface;
+            editor.Padding = new Padding(20);
+            right.Controls.Add(editor);
+
+            Label title = MakeLabel("双动键设置");
+            title.Font = new Font(Font.FontFamily, 11F, FontStyle.Bold);
+            title.Location = new Point(20, 20);
+            editor.Controls.Add(title);
+
+            Label compoundLabel = MakeLabel("组合键（按住时配其它键）");
+            compoundLabel.Location = new Point(20, 68);
+            editor.Controls.Add(compoundLabel);
+
+            _dualCompoundCombo = MakeBorderedCombo(20, 92, 320, editor);
+
+            Label aloneLabel = MakeLabel("单按键（单独按下时）");
+            aloneLabel.Location = new Point(20, 136);
+            editor.Controls.Add(aloneLabel);
+
+            _dualAloneCombo = MakeBorderedCombo(20, 160, 320, editor);
+
+            FlowLayoutPanel actions = new FlowLayoutPanel();
+            actions.Location = new Point(16, 204);
+            actions.Size = new Size(420, 80);
+            actions.WrapContents = true;
+            editor.Controls.Add(actions);
+            actions.Controls.Add(MakeButton("应用到这一项", delegate { ApplyDualSelection(); }, true));
+            actions.Controls.Add(MakeButton("清空这一项", delegate { ClearDualSelection(); }));
+
+            _dualSummary = MakeLabel("");
+            _dualSummary.AutoSize = false;
+            _dualSummary.ForeColor = Ink2;
+            _dualSummary.Location = new Point(20, 292);
+            _dualSummary.Size = new Size(360, 60);
+            editor.Controls.Add(_dualSummary);
+
+            _dualUsage = MakeLabel("");
+            _dualUsage.AutoSize = false;
+            _dualUsage.ForeColor = Muted;
+            _dualUsage.Location = new Point(20, 356);
+            _dualUsage.Size = new Size(360, 40);
+            editor.Controls.Add(_dualUsage);
+
+            Label note = MakeLabel("按住时若 0.5 秒内没配其它键，就按「单按」出字；配了就按「组合键」出字。改完要先「刷写 Flash」才写进键盘（双动和键位、自定义宏一起写）。");
+            note.Location = new Point(20, 404);
+            note.Size = new Size(360, 90);
+            note.ForeColor = Muted;
+            note.AutoSize = false;
+            note.TextAlign = ContentAlignment.TopLeft;
+            editor.Controls.Add(note);
+
+            FillDualCombos();
+        }
+
+        private void FillDualCombos()
+        {
+            _dualCompoundCombo.BeginUpdate();
+            _dualCompoundCombo.Items.Clear();
+            _dualCompoundCombo.Items.Add(new ComboItem(0xFF, "未设置"));
+            foreach (int v in DualActionModel.CompoundValues) _dualCompoundCombo.Items.Add(new ComboItem(v, DualActionModel.CompoundName(v)));
+            _dualCompoundCombo.EndUpdate();
+            _dualCompoundCombo.SelectedIndex = 0;
+
+            _dualAloneCombo.BeginUpdate();
+            _dualAloneCombo.Items.Clear();
+            _dualAloneCombo.Items.Add(new ComboItem(0xFF, "未设置"));
+            foreach (KeyValuePair<int, string> kv in KeyCatalog.All())
+            {
+                if (kv.Key < 1 || kv.Key > 212) continue;
+                _dualAloneCombo.Items.Add(new ComboItem(kv.Key, kv.Value));
+            }
+            _dualAloneCombo.EndUpdate();
+            _dualAloneCombo.SelectedIndex = 0;
+        }
+
+        private void BuildOptionsTab(Panel page)
+        {
+            Panel head = new Panel();
+            head.Dock = DockStyle.Top;
+            head.Height = 76;
+            head.BackColor = Surface;
+            page.Controls.Add(head);
+
+            FlowLayoutPanel actions = new FlowLayoutPanel();
+            actions.Location = new Point(8, 10);
+            actions.Size = new Size(900, 44);
+            actions.WrapContents = false;
+            head.Controls.Add(actions);
+            actions.Controls.Add(MakeButton("读取选项", delegate { ReadOptions(); }, true));
+            actions.Controls.Add(MakeButton("写入修改项", delegate { WriteOptions(); }, true));
+
+            _optionVersionLabel = MakeLabel("未读取");
+            _optionVersionLabel.ForeColor = Muted;
+            _optionVersionLabel.Location = new Point(16, 50);
+            head.Controls.Add(_optionVersionLabel);
+
+            Panel scroll = new Panel();
+            scroll.Dock = DockStyle.Fill;
+            scroll.AutoScroll = true;
+            scroll.BackColor = Surface;
+            scroll.Padding = new Padding(6);
+            page.Controls.Add(scroll);
+            page.Controls.SetChildIndex(scroll, 0);
+
+            // 颜色区：靠 -led color / -led keycolor 写（每个颜色必须一次写 3 字节）
+            _optionSwatches = new Panel[4];
+            _colorEdits = new TextBox[4];
+            string[] colorNames = { "颜色 1", "颜色 2", "颜色 3", "按键色" };
+            int y = 8;
+            Label colorHead = MakeLabel("颜色（HEX，如 FFFFFF）");
+            colorHead.ForeColor = Ink2;
+            colorHead.Location = new Point(8, y);
+            scroll.Controls.Add(colorHead);
+            y += 26;
+            for (int i = 0; i < 4; i++)
+            {
+                Panel row = new Panel();
+                row.Location = new Point(8, y);
+                row.Size = new Size(860, 30);
+                scroll.Controls.Add(row);
+
+                Label name = MakeLabel(colorNames[i]);
+                name.AutoSize = false;
+                name.Location = new Point(0, 5);
+                name.Size = new Size(120, 20);
+                row.Controls.Add(name);
+
+                TextBox box = new TextBox();
+                box.BorderStyle = BorderStyle.FixedSingle;
+                box.BackColor = Surface;
+                box.ForeColor = Ink;
+                box.Font = new Font("Consolas", 9.5F);
+                box.Location = new Point(124, 3);
+                box.Width = 90;
+                box.MaxLength = 7;
+                row.Controls.Add(box);
+                _colorEdits[i] = box;
+
+                Panel sw = new Panel();
+                sw.Size = new Size(18, 18);
+                sw.Location = new Point(226, 4);
+                sw.BackColor = Surface2;
+                row.Controls.Add(sw);
+                _optionSwatches[i] = sw;
+
+                y += 32;
+            }
+            Button writeColor = MakeButton("写入颜色", delegate { WriteColors(); });
+            writeColor.Location = new Point(124, y + 2);
+            scroll.Controls.Add(writeColor);
+            y += 44;
+
+            _optionFields = OptionsModel.WritableFields();
+            foreach (OptionField field in _optionFields)
+            {
+                Panel row = new Panel();
+                row.Location = new Point(8, y);
+                row.Size = new Size(860, 32);
+                row.Tag = field;
+                scroll.Controls.Add(row);
+
+                Label name = MakeLabel(field.Name);
+                name.AutoSize = false;
+                name.Location = new Point(0, 6);
+                name.Size = new Size(120, 20);
+                row.Controls.Add(name);
+
+                Control input;
+                if (field.IsChoice)
+                {
+                    ComboBox combo = MakeBorderedCombo(124, 2, 190, row);
+                    for (int i = 0; i < field.ChoiceNames.Length; i++) combo.Items.Add(field.ChoiceNames[i]);
+                    combo.SelectedIndex = 0;
+                    input = combo;
+                }
+                else
+                {
+                    NumericUpDown num = new NumericUpDown();
+                    num.Minimum = field.Min;
+                    num.Maximum = field.Max;
+                    num.BorderStyle = BorderStyle.FixedSingle;
+                    num.BackColor = Surface;
+                    num.ForeColor = Ink;
+                    num.Location = new Point(124, 2);
+                    num.Width = 80;
+                    input = num;
+                }
+                if (input is NumericUpDown) row.Controls.Add(input);
+
+                Label note = MakeLabel(field.Note);
+                note.AutoSize = false;
+                note.ForeColor = Muted;
+                note.Location = new Point(330, 6);
+                note.Size = new Size(500, 20);
+                row.Controls.Add(note);
+
+                _optionControls.Add(new KeyValuePair<OptionField, Control>(field, input));
+                y += 34;
+            }
+
+            Label tail = MakeLabel("提示：选项写入后立即生效并保存进 EEPROM；颜色是一次写 3 字节，所以单独一个「写入颜色」按钮。");
+            tail.ForeColor = Muted;
+            tail.AutoSize = false;
+            tail.Location = new Point(8, y + 8);
+            tail.Size = new Size(820, 40);
+            scroll.Controls.Add(tail);
+        }
+
         private ListView MakeList(bool hasDelay)
         {
             ListView list = new ListView();
@@ -441,6 +718,26 @@ namespace Ps2KeymapTool
             combo.FlatStyle = FlatStyle.Flat;
             combo.BackColor = Surface;
             combo.ForeColor = Ink;
+        }
+
+        /// <summary>带 1px 描边的下拉框（WinForms 原生 ComboBox 画不出描边，套一层面板）。</summary>
+        private ComboBox MakeBorderedCombo(int x, int y, int width, Panel parent)
+        {
+            Panel box = new Panel();
+            box.Location = new Point(x, y);
+            box.Size = new Size(width, 26);
+            box.BackColor = Line;
+            box.Padding = new Padding(1);
+            parent.Controls.Add(box);
+
+            ComboBox combo = new ComboBox();
+            combo.FlatStyle = FlatStyle.Flat;
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.BackColor = Surface;
+            combo.ForeColor = Ink;
+            combo.Dock = DockStyle.Top;
+            box.Controls.Add(combo);
+            return combo;
         }
 
         private Button MakeKeyButton()
@@ -517,7 +814,7 @@ namespace Ps2KeymapTool
 
         private void SwitchTab(int index)
         {
-            Panel[] panels = { _keyPanel, _customPanel, _quickPanel, _logPanel };
+            Panel[] panels = { _keyPanel, _dualPanel, _customPanel, _quickPanel, _optionsPanel, _logPanel };
             for (int i = 0; i < panels.Length; i++)
             {
                 panels[i].Visible = i == index;
@@ -528,6 +825,8 @@ namespace Ps2KeymapTool
                     _tabButtons[i].FlatAppearance.MouseOverBackColor = i == index ? AccentDark : Surface2;
                 }
             }
+            if (index == 1 && !_dualLoaded) ReadDual();
+            if (index == 4 && _options == null) ReadOptions();
         }
 
         private static int[,] BuildPhysicalLayout()
@@ -724,8 +1023,287 @@ namespace Ps2KeymapTool
         private void ReadDual()
         {
             BridgeResult r = DeviceBridge.ReadDualaction();
-            Log("读取双动: " + (r.Ok ? "成功 " + r.Bytes.Length + " 字节" : "失败"));
-            if (r.Bytes != null) _dual = r.Bytes;
+            Log("读取双动: " + (r.Ok ? "成功 " + (r.Bytes == null ? 0 : r.Bytes.Length) + " 字节" : "失败") + " " + r.Message);
+            if (r.Bytes != null)
+            {
+                _dualModel = DualActionModel.FromBytes(r.Bytes);
+                _dualLoaded = true;
+                RefreshDual();
+            }
+        }
+
+        private void RefreshDual()
+        {
+            if (_dualList == null) return;
+            int keep = _dualList.SelectedIndices.Count > 0 ? _dualList.SelectedIndices[0] : -1;
+            _dualList.BeginUpdate();
+            _dualList.Items.Clear();
+            for (int i = 0; i < DualActionModel.Count; i++)
+            {
+                DualActionEntry e = _dualModel.Entries[i];
+                ListViewItem item = new ListViewItem("Act " + (i + 1));
+                item.SubItems.Add(e.IsUnset ? "未设置" : DualActionModel.CompoundName(e.Compound));
+                item.SubItems.Add(e.IsUnset ? "未设置" : DualActionModel.AloneName(e.Alone));
+                string usage = DualUsage(i);
+                item.SubItems.Add(usage);
+                item.ForeColor = usage.Length > 0 ? Ink : (e.IsUnset ? Muted : Ink2);
+                _dualList.Items.Add(item);
+            }
+            _dualList.EndUpdate();
+            if (_dualList.Items.Count > 0)
+                _dualList.Items[keep >= 0 ? keep : 0].Selected = true;
+            LoadDualSelection();
+        }
+
+        /// <summary>哪些层、哪些键位槽引用了这一项（键值 = 214 + 序号）。</summary>
+        private string DualUsage(int index)
+        {
+            int keyIndex = 214 + index;
+            List<string> hits = new List<string>();
+            for (int layer = 0; layer < KeymapModel.Layers; layer++)
+            {
+                for (int slot = 0; slot < ProtocolConstants.Keys; slot++)
+                {
+                    if (_model.Bytes[slot, layer] == keyIndex)
+                        hits.Add("层" + (layer + 1) + "·槽" + slot);
+                }
+            }
+            return hits.Count == 0 ? "" : string.Join(" ", hits.ToArray());
+        }
+
+        private void LoadDualSelection()
+        {
+            if (_dualList == null || _dualCompoundCombo == null) return;
+            if (_dualList.SelectedIndices.Count == 0) return;
+            _dualIndex = _dualList.SelectedIndices[0];
+            DualActionEntry e = _dualModel.Entries[_dualIndex];
+            SelectComboValue(_dualCompoundCombo, e.Compound);
+            SelectComboValue(_dualAloneCombo, e.Alone);
+            if (_dualSummary != null)
+            {
+                _dualSummary.Text = "Dual Act" + (_dualIndex + 1) + "\n槽位键值 " + (214 + _dualIndex) + "\n" + _dualModel.Describe(_dualIndex);
+            }
+            if (_dualUsage != null)
+            {
+                string usage = DualUsage(_dualIndex);
+                _dualUsage.Text = usage.Length == 0 ? "还没有键指向这一项（去「键位」页把某键设成 Dual Act" + (_dualIndex + 1) + "）" : "被使用：" + usage;
+            }
+        }
+
+        private void ApplyDualSelection()
+        {
+            if (_dualCompoundCombo.SelectedItem == null || _dualAloneCombo.SelectedItem == null) return;
+            int compound = ((ComboItem)_dualCompoundCombo.SelectedItem).Value;
+            int alone = ((ComboItem)_dualAloneCombo.SelectedItem).Value;
+            if (compound == 0xFF && alone == 0xFF)
+            {
+                MessageBox.Show("组合键和单按键都是「未设置」，这一项会是空的。", "提示");
+                return;
+            }
+            if (compound == 0)
+            {
+                MessageBox.Show("组合键不能是「无」：按住时它会直接打出单按键。", "提示");
+                return;
+            }
+            _dualModel.Entries[_dualIndex] = new DualActionEntry((byte)compound, (byte)alone);
+            RefreshDual();
+            Log("Dual Act" + (_dualIndex + 1) + " 设为 " + _dualModel.Describe(_dualIndex) + "（尚未刷入，需「刷写 Flash」）");
+        }
+
+        private void ClearDualSelection()
+        {
+            _dualModel.Entries[_dualIndex] = new DualActionEntry(0xFF, 0xFF);
+            RefreshDual();
+            Log("已清空 Dual Act" + (_dualIndex + 1) + "（尚未刷入）");
+        }
+
+        private void ReadOptions()
+        {
+            BridgeResult r = DeviceBridge.ReadOptions();
+            Log("读取选项: " + (r.Ok ? "成功 " + (r.Bytes == null ? 0 : r.Bytes.Length) + " 字节" : "失败") + " " + r.Message);
+            if (r.Bytes == null || r.Bytes.Length < 53) return;
+            _options = OptionsModel.FromBytes(r.Bytes);
+            RefreshOptions();
+            _statusLabel.Text = "选项已读取";
+        }
+
+        private void RefreshOptions()
+        {
+            if (_options == null) return;
+            foreach (KeyValuePair<OptionField, Control> pair in _optionControls)
+            {
+                int value = pair.Key.Get(_options);
+                ComboBox combo = pair.Value as ComboBox;
+                if (combo != null)
+                {
+                    int pos = -1;
+                    for (int i = 0; i < pair.Key.ChoiceValues.Length; i++)
+                        if (pair.Key.ChoiceValues[i] == value) { pos = i; break; }
+                    combo.SelectedIndex = pos >= 0 ? pos : 0;
+                }
+                else
+                {
+                    NumericUpDown num = pair.Value as NumericUpDown;
+                    if (num != null)
+                    {
+                        int v = value;
+                        if (v < (int)num.Minimum) v = (int)num.Minimum;
+                        if (v > (int)num.Maximum) v = (int)num.Maximum;
+                        num.Value = v;
+                    }
+                }
+            }
+            if (_optionVersionLabel != null)
+            {
+                _optionVersionLabel.Text = "固件 " + _options.VersionText + " · 灯珠 " + _options.Num + " · 全灯 " + _options.FullLedMode
+                    + " / 亮度 " + _options.FullLedBrightness + " · RGB " + _options.Mode + " / 亮度 " + _options.Brightness
+                    + " · 防抖 " + _options.Debounce + " · 数字键层 " + _options.NumlockLayer;
+            }
+            byte[][] colors = { _options.Color1, _options.Color2, _options.Color3, _options.ColorKey1 };
+            string[] hexes = new string[4];
+            for (int i = 0; i < colors.Length; i++)
+            {
+                string hex = OptionsModel.RgbText(colors[i]);
+                hexes[i] = hex.StartsWith("#") ? hex.Substring(1) : hex;
+            }
+            if (_optionSwatches != null)
+            {
+                for (int i = 0; i < _optionSwatches.Length && i < colors.Length; i++)
+                {
+                    byte[] rgb = OptionsModel.RgbForPaint(colors[i]);
+                    _optionSwatches[i].BackColor = Color.FromArgb(rgb[0], rgb[1], rgb[2]);
+                }
+            }
+            if (_colorEdits != null)
+            {
+                for (int i = 0; i < _colorEdits.Length && i < hexes.Length; i++)
+                    if (_colorEdits[i] != null) _colorEdits[i].Text = hexes[i];
+            }
+        }
+
+        /// <summary>解析 6 位 HEX；允许带 #。失败返回 null。</summary>
+        private static int[] ParseColor(string text)
+        {
+            if (text == null) return null;
+            string s = text.Trim().TrimStart('#');
+            if (s.Length != 6) return null;
+            int r, g, b;
+            if (!int.TryParse(s.Substring(0, 2), System.Globalization.NumberStyles.HexNumber, null, out r)) return null;
+            if (!int.TryParse(s.Substring(2, 2), System.Globalization.NumberStyles.HexNumber, null, out g)) return null;
+            if (!int.TryParse(s.Substring(4, 2), System.Globalization.NumberStyles.HexNumber, null, out b)) return null;
+            return new[] { r, g, b };
+        }
+
+        private void WriteColors()
+        {
+            if (_options == null)
+            {
+                MessageBox.Show("先点「读取选项」，拿到板内当前颜色再改。", "提示");
+                return;
+            }
+            byte[][] current = { _options.Color1, _options.Color2, _options.Color3, _options.ColorKey1 };
+            string[] names = { "颜色 1", "颜色 2", "颜色 3", "按键色" };
+            List<int[]> targets = new List<int[]>();
+            List<int> pending = new List<int>();
+            for (int i = 0; i < 4; i++)
+            {
+                int[] rgb = ParseColor(_colorEdits[i].Text);
+                if (rgb == null)
+                {
+                    MessageBox.Show(names[i] + " 不是 6 位 HEX 颜色，例如 FFFFFF。", "提示");
+                    return;
+                }
+                byte[] now = OptionsModel.RgbForPaint(current[i]);
+                bool changed = now[0] != rgb[0] || now[1] != rgb[1] || now[2] != rgb[2];
+                targets.Add(rgb);
+                if (changed) pending.Add(i);
+            }
+            if (pending.Count == 0)
+            {
+                Log("颜色没有改动");
+                MessageBox.Show("颜色没有改动。", "提示");
+                return;
+            }
+            if (MessageBox.Show("将写入 " + pending.Count + " 个颜色（直接存进键盘），继续？", "确认写入颜色", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+
+            foreach (int i in pending)
+            {
+                int[] rgb = targets[i];
+                BridgeResult r = i == 3
+                    ? DeviceBridge.SetKeyColor(rgb[0], rgb[1], rgb[2])
+                    : DeviceBridge.SetColor(i + 1, rgb[0], rgb[1], rgb[2]);
+                Log("写 " + names[i] + " = " + _colorEdits[i].Text.Trim() + ": " + (r.Ok ? "成功" : "失败 " + r.Message));
+            }
+            System.Threading.Thread.Sleep(400);
+            BridgeResult back = DeviceBridge.ReadOptions();
+            if (back.Bytes != null && back.Bytes.Length >= 53)
+            {
+                OptionsModel fresh = OptionsModel.FromBytes(back.Bytes);
+                byte[][] check = { fresh.Color1, fresh.Color2, fresh.Color3, fresh.ColorKey1 };
+                int bad = 0;
+                foreach (int i in pending)
+                {
+                    byte[] got = OptionsModel.RgbForPaint(check[i]);
+                    if (got[0] != targets[i][0] || got[1] != targets[i][1] || got[2] != targets[i][2]) bad++;
+                }
+                Log("颜色回读: " + (bad == 0 ? "与写入一致" : bad + " 个不一致"));
+                _statusLabel.Text = bad == 0 ? "颜色写入并核对一致" : "颜色回读有差异";
+                _options = fresh;
+                RefreshOptions();
+            }
+        }
+
+        private int ControlValue(OptionField field, Control input)
+        {
+            ComboBox combo = input as ComboBox;
+            if (combo != null) return field.ChoiceValues[combo.SelectedIndex];
+            NumericUpDown num = input as NumericUpDown;
+            return (int)num.Value;
+        }
+
+        private void WriteOptions()
+        {
+            if (_options == null)
+            {
+                MessageBox.Show("先点「读取选项」，拿到板内当前值再改。", "提示");
+                return;
+            }
+            List<KeyValuePair<OptionField, int>> changes = new List<KeyValuePair<OptionField, int>>();
+            foreach (KeyValuePair<OptionField, Control> pair in _optionControls)
+            {
+                int value = ControlValue(pair.Key, pair.Value);
+                if (value != pair.Key.Get(_options)) changes.Add(new KeyValuePair<OptionField, int>(pair.Key, value));
+            }
+            if (changes.Count == 0)
+            {
+                Log("选项没有改动");
+                MessageBox.Show("没有改动。", "提示");
+                return;
+            }
+            if (MessageBox.Show("将写入 " + changes.Count + " 项选项（直接存进键盘 EEPROM），继续？", "确认写入选项", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+
+            int okCount = 0;
+            foreach (KeyValuePair<OptionField, int> change in changes)
+            {
+                BridgeResult r = DeviceBridge.SetOption(change.Key.Index, change.Value);
+                bool ok = r.Ok;
+                if (ok) okCount++;
+                Log("写选项 " + change.Key.Name + " = " + change.Value + "（0x" + change.Key.Index.ToString("X2") + "）: "
+                    + (ok ? "成功" : "失败 " + r.Message));
+            }
+            System.Threading.Thread.Sleep(400);
+            BridgeResult back = DeviceBridge.ReadOptions();
+            if (back.Bytes != null && back.Bytes.Length >= 53)
+            {
+                OptionsModel fresh = OptionsModel.FromBytes(back.Bytes);
+                int mismatch = 0;
+                foreach (KeyValuePair<OptionField, int> change in changes)
+                    if (change.Key.Get(fresh) != change.Value) mismatch++;
+                Log("选项回读比对: " + (mismatch == 0 ? "全部一致" : mismatch + " 项不一致"));
+                _statusLabel.Text = mismatch == 0 ? "选项写入并核对一致" : "选项回读有差异";
+                _options = fresh;
+                RefreshOptions();
+            }
         }
 
         private void ReadQuickMacro()
@@ -773,7 +1351,7 @@ namespace Ps2KeymapTool
             _qmacro.SyncBytes();
             string written = _qmacro.HexData;
             BridgeResult r = DeviceBridge.WriteQuickMacro(written);
-            Log("写回快速宏: " + (r.Ok ? "成功" : "失败") + " " + r.Message + " " + r.Stdout.Trim());
+            Log("写回快速宏: " + (r.Ok ? "成功" : "失败 " + r.Message));
             if (!r.Ok) return;
 
             BridgeResult back = DeviceBridge.ReadQuickMacro();
@@ -826,7 +1404,17 @@ namespace Ps2KeymapTool
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var segments = new List<KeyValuePair<int, byte[]>>();
             segments.Add(new KeyValuePair<int, byte[]>(ProtocolConstants.KeymapAddress, _model.ToFlashBytes()));
-            if (_dual != null && _dual.Length > 0) segments.Add(new KeyValuePair<int, byte[]>(ProtocolConstants.DualactionAddress, _dual));
+            if (!_dualLoaded)
+            {
+                BridgeResult r = DeviceBridge.ReadDualaction();
+                if (r.Bytes != null && r.Bytes.Length >= ProtocolConstants.DualactionBytes)
+                {
+                    _dualModel = DualActionModel.FromBytes(r.Bytes);
+                    _dualLoaded = true;
+                }
+            }
+            // 没读到过双动就不写这一段：HEX 里缺的地址 Bootloader 不会动，避免把用户已有的双动清成空。
+            if (_dualLoaded) segments.Add(new KeyValuePair<int, byte[]>(ProtocolConstants.DualactionAddress, _dualModel.ToBytes()));
             segments.Add(new KeyValuePair<int, byte[]>(ProtocolConstants.CustomMacroAddress, _customMacros.ToBytes()));
             IntelHex.WriteSegments(path, segments.ToArray());
             return path;
@@ -874,6 +1462,21 @@ namespace Ps2KeymapTool
             else
             {
                 _statusLabel.Text = "刷写完成（回读失败）";
+            }
+
+            if (_dualLoaded)
+            {
+                BridgeResult dv = DeviceBridge.ReadDualaction();
+                if (dv.Bytes != null && dv.Bytes.Length >= ProtocolConstants.DualactionBytes)
+                {
+                    byte[] expect = _dualModel.ToBytes();
+                    bool same = true;
+                    for (int i = 0; i < expect.Length; i++) if (dv.Bytes[i] != expect[i]) { same = false; break; }
+                    _dualModel = DualActionModel.FromBytes(dv.Bytes);
+                    RefreshDual();
+                    Log("刷写后回读双动: " + (same ? "与写入一致" : "不一致！"));
+                    if (!same) _statusLabel.Text = "刷写完成，双动回读不一致";
+                }
             }
         }
 
