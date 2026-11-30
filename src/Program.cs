@@ -186,6 +186,14 @@ namespace Ps2KeymapTool
                 if (f.IsChoice && Array.IndexOf(f.ChoiceValues, v) < 0 && f.Name != "灯珠数量") { }
             }
 
+            // 键值 → 宏槽位（双击键帽直接改宏用）：标签必须和固件 keymap.h 的枚举对齐
+            if (KeyCatalog.Label(ProtocolConstants.CustomMacroKeyFirst) != "CST Mac1") throw new Exception("CST Mac1 标签漂移: " + KeyCatalog.Label(ProtocolConstants.CustomMacroKeyFirst));
+            if (KeyCatalog.Label(ProtocolConstants.CustomMacroKeyFirst + ProtocolConstants.CustomMacroCount - 1) != "CST Mac12") throw new Exception("CST Mac12 标签漂移");
+            if (KeyCatalog.Label(ProtocolConstants.QuickMacroKeyFirst) != "Macro1") throw new Exception("Macro1 标签漂移: " + KeyCatalog.Label(ProtocolConstants.QuickMacroKeyFirst));
+            if (KeyCatalog.Label(ProtocolConstants.QuickMacroKeyFirst + ProtocolConstants.QuickMacroCount - 1) != "Macro 12") throw new Exception("Macro 12 标签漂移");
+            if (KeyCatalog.Label(ProtocolConstants.DualActionKeyFirst) != "Dual Act1") throw new Exception("Dual Act1 标签漂移");
+            if (ProtocolConstants.DualActionKeyFirst + ProtocolConstants.DualactionCount - 1 != 237) throw new Exception("双动键值区间不对");
+
             // 真板备份文件（存在时）：原样打开编辑器再保存，字节必须完全一致
             VerifyBackupRoundTrip(Path.Combine(DeviceBridge.BaseDir, "..", "logs"));
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -8,7 +8,12 @@ namespace Ps2KeymapTool
 {
     public class MainForm : Form
     {
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.0";
+
+        // 键值 → 宏槽位：CST Mac1..12 = 189..200，Macro1..12（快速宏）= 201..212，Dual Act1..24 = 214..237
+        private const int CustomMacroFirst = ProtocolConstants.CustomMacroKeyFirst;
+        private const int QuickMacroFirst = ProtocolConstants.QuickMacroKeyFirst;
+        private const int DualActionFirst = ProtocolConstants.DualActionKeyFirst;
 
         private KeymapModel _model = new KeymapModel();
         private QuickMacroModel _qmacro = new QuickMacroModel();
@@ -20,7 +25,11 @@ namespace Ps2KeymapTool
         private int _customIndex;
         private int _quickIndex;
         private int _dualIndex;
+        private int _lastClickSlot = -1;
+        private DateTime _lastClickTime = DateTime.MinValue;
         private bool _dualLoaded;
+        private bool _customLoaded;
+        private bool _quickLoaded;
 
         private Label _versionLabel;
         private Label _statusLabel;
@@ -234,7 +243,7 @@ namespace Ps2KeymapTool
                 int slot = layout[i, 0];
                 Button b = MakeKeyButton();
                 b.Tag = slot;
-                b.Click += delegate(object s, EventArgs e) { SelectCell((Button)s); };
+                b.Click += delegate(object s, EventArgs e) { OnKeyClick((Button)s); };
                 _buttons[slot] = b;
                 table.Controls.Add(b, layout[i, 2], layout[i, 1]);
                 if (layout[i, 3] > 1) table.SetRowSpan(b, layout[i, 3]);
@@ -279,9 +288,11 @@ namespace Ps2KeymapTool
             _statusLabel.ForeColor = Muted;
             side.Controls.Add(_statusLabel);
 
-            Label note = MakeLabel("先在左侧点选键帽，再在右侧选择键值；长键重复槽位会自动同步。");
+            Label note = MakeLabel("点选键帽后右侧选键值，长键重复槽位自动同步。\n双击键帽：宏键直接打开它挂的那个宏编辑器；双动键跳到「双动键」页选中它。");
             note.Location = new Point(20, 164);
             note.Width = 360;
+            note.Height = 70;
+            note.AutoSize = false;
             note.ForeColor = Muted;
             side.Controls.Add(note);
         }
@@ -742,7 +753,7 @@ namespace Ps2KeymapTool
 
         private Button MakeKeyButton()
         {
-            Button b = new Button();
+            Button b = new KeyButton();
             b.Dock = DockStyle.Fill;
             b.Margin = new Padding(3);
             b.BackColor = Surface;
@@ -826,6 +837,8 @@ namespace Ps2KeymapTool
                 }
             }
             if (index == 1 && !_dualLoaded) ReadDual();
+            if (index == 2 && !_customLoaded) ReadMacro();
+            if (index == 3 && !_quickLoaded) ReadQuickMacro();
             if (index == 4 && _options == null) ReadOptions();
         }
 
@@ -875,6 +888,95 @@ namespace Ps2KeymapTool
             int idx = _model.Bytes[_selected, _layer];
             SelectComboValue(_keyCombo, idx);
             RefreshGrid();
+        }
+
+        /// <summary>
+        /// 键帽点击。WinForms 的 Button 收不到系统双击消息（即使开了 StandardDoubleClick 也不稳），
+        /// 所以自己按「同一个槽位 + 双击时间内再点一次」判定双击，命中就直接进宏编辑器。
+        /// </summary>
+        private void OnKeyClick(Button b)
+        {
+            int slot = (int)b.Tag;
+            bool dbl = slot == _lastClickSlot && (DateTime.Now - _lastClickTime).TotalMilliseconds <= SystemInformation.DoubleClickTime;
+            _lastClickTime = DateTime.Now;
+            _lastClickSlot = dbl ? -1 : slot;
+            SelectCell(b);
+            Trace("click slot=" + slot + " dbl=" + dbl);
+            if (dbl) OpenKeyDirect(b);
+        }
+
+        /// <summary>
+        /// 双击键帽：宏键直接打开它挂的那个宏编辑器（省掉切页 + 在列表里找编号），
+        /// 双动键跳到「双动键」页并选中对应项，其它键只给提示。
+        /// </summary>
+        private void OpenKeyDirect(Button b)
+        {
+            int slot = (int)b.Tag;
+            int idx = _model.Bytes[slot, _layer];
+            string where = "层 " + (_layer + 1) + " 槽 " + slot;
+            Log("双击键帽 " + where + "：" + KeyCatalog.Label(idx) + "（键值 " + idx + "）");
+            Trace("OpenKeyDirect slot=" + slot + " idx=" + idx);
+            if (idx >= CustomMacroFirst && idx < CustomMacroFirst + ProtocolConstants.CustomMacroCount)
+            {
+                OpenCustomMacroAt(idx - CustomMacroFirst, where);
+                return;
+            }
+            if (idx >= QuickMacroFirst && idx < QuickMacroFirst + ProtocolConstants.QuickMacroCount)
+            {
+                OpenQuickMacroAt(idx - QuickMacroFirst, where);
+                return;
+            }
+            if (idx >= DualActionFirst && idx < DualActionFirst + DualActionModel.Count)
+            {
+                SwitchTab(1);
+                SelectDualRow(idx - DualActionFirst);
+                _statusLabel.Text = "已跳到 Dual Act" + (idx - DualActionFirst + 1) + "，改完点「应用到这一项」再刷写 Flash";
+                return;
+            }
+            _statusLabel.Text = "这个键现在是「" + KeyCatalog.Label(idx) + "」，没挂宏：先把右侧键值选成 CST Mac N 或 Macro N，再双击就能改宏。";
+        }
+
+        private void OpenCustomMacroAt(int index, string where)
+        {
+            if (!_customLoaded)
+            {
+                ReadMacro();
+                if (!_customLoaded)
+                {
+                    _statusLabel.Text = "没读到板内自定义宏，先点工具条「读取自定义宏」";
+                    return;
+                }
+            }
+            if (index < 0 || index >= _customMacros.Macros.Length) return;
+            if (_customMacroCombo != null) _customMacroCombo.SelectedIndex = index;
+            else { _customIndex = index; RefreshCustom(); }
+            EditCustomMacroAt(index, where);
+        }
+
+        private void OpenQuickMacroAt(int index, string where)
+        {
+            if (!_quickLoaded)
+            {
+                ReadQuickMacro();
+                if (!_quickLoaded)
+                {
+                    _statusLabel.Text = "没读到板内快速宏，先点工具条「读取快速宏」";
+                    return;
+                }
+            }
+            if (index < 0 || index >= _qmacro.Macros.Length) return;
+            if (_quickMacroCombo != null) _quickMacroCombo.SelectedIndex = index;
+            else { _quickIndex = index; RefreshQuick(); }
+            EditQuickMacroAt(index, where);
+        }
+
+        /// <summary>在双动列表里选中第 index 项（0 起）。</summary>
+        private void SelectDualRow(int index)
+        {
+            if (_dualList == null || index < 0 || index >= _dualList.Items.Count) return;
+            _dualList.Items[index].Selected = true;
+            _dualList.EnsureVisible(index);
+            LoadDualSelection();
         }
 
         private void ApplySelectedKey()
@@ -974,27 +1076,46 @@ namespace Ps2KeymapTool
 
         private void EditCustomMacro()
         {
-            List<MacroStep> steps = MacroStep.FromEvents(_customMacros.Macros[_customIndex], true);
-            using (MacroEditorDialog dlg = new MacroEditorDialog("CST Mac " + (_customIndex + 1), "自定义宏", steps, true, ProtocolConstants.CustomMacroLength / 2, LayoutPath))
+            EditCustomMacroAt(_customIndex, null);
+        }
+
+        private void EditCustomMacroAt(int index, string where)
+        {
+            if (index < 0 || index >= _customMacros.Macros.Length) return;
+            _customIndex = index;
+            List<MacroStep> steps = MacroStep.FromEvents(_customMacros.Macros[index], true);
+            string title = "CST Mac " + (index + 1) + (where == null ? "" : " · " + where);
+            using (MacroEditorDialog dlg = new MacroEditorDialog(title, "自定义宏", steps, true, ProtocolConstants.CustomMacroLength / 2, LayoutPath))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                _customMacros.Macros[_customIndex] = MacroStep.ToEvents(dlg.Steps);
+                _customMacros.Macros[index] = MacroStep.ToEvents(dlg.Steps);
             }
             RefreshCustom();
-            Log("已编辑 CST Mac " + (_customIndex + 1) + "：" + _customMacros.Macros[_customIndex].Count + " 步（尚未刷入，需「刷写 Flash」生效）");
+            Log("已编辑 CST Mac " + (index + 1) + "：" + _customMacros.Macros[index].Count + " 步（尚未刷入，需「刷写 Flash」生效）");
+            _statusLabel.Text = "已改 CST Mac " + (index + 1) + "，刷写 Flash 后生效";
         }
 
         private void EditQuickMacro()
         {
-            List<MacroStep> steps = MacroStep.FromQuick(_qmacro.Macros[_quickIndex]);
-            using (MacroEditorDialog dlg = new MacroEditorDialog("KEY MAC " + (_quickIndex + 1), "快速宏", steps, false, ProtocolConstants.QuickMacroLength, LayoutPath))
+            EditQuickMacroAt(_quickIndex, null);
+        }
+
+        private void EditQuickMacroAt(int index, string where)
+        {
+            if (index < 0 || index >= _qmacro.Macros.Length) return;
+            _quickIndex = index;
+            List<MacroStep> steps = MacroStep.FromQuick(_qmacro.Macros[index]);
+            string title = "KEY MAC " + (index + 1) + (where == null ? "" : " · " + where);
+            Trace("EditQuickMacroAt show " + title);
+            using (MacroEditorDialog dlg = new MacroEditorDialog(title, "快速宏", steps, false, ProtocolConstants.QuickMacroLength, LayoutPath))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                _qmacro.Macros[_quickIndex] = MacroStep.ToQuick(dlg.Steps);
+                _qmacro.Macros[index] = MacroStep.ToQuick(dlg.Steps);
             }
             _qmacro.SyncBytes();
             RefreshQuick();
-            Log("已编辑 KEY MAC " + (_quickIndex + 1) + "：" + _qmacro.Macros[_quickIndex].Count + " 步（尚未写入，需「写回快速宏」生效）");
+            Log("已编辑 KEY MAC " + (index + 1) + "：" + _qmacro.Macros[index].Count + " 步（尚未写入，需「写回快速宏」生效）");
+            _statusLabel.Text = "已改 KEY MAC " + (index + 1) + "，写回快速宏后生效";
         }
 
         private void ReadKeymap()
@@ -1016,6 +1137,7 @@ namespace Ps2KeymapTool
             if (r.Bytes != null)
             {
                 _customMacros = CustomMacroModel.FromBytes(r.Bytes);
+                _customLoaded = true;
                 RefreshCustom();
             }
         }
@@ -1313,6 +1435,7 @@ namespace Ps2KeymapTool
             if (r.Bytes != null)
             {
                 _qmacro = QuickMacroModel.FromReadBack(r.Bytes);
+                _quickLoaded = true;
                 RefreshQuick();
             }
         }
@@ -1492,6 +1615,27 @@ namespace Ps2KeymapTool
         private void Log(string text)
         {
             if (_log != null) _log.AppendText(DateTime.Now.ToString("HH:mm:ss") + " " + text + Environment.NewLine);
+        }
+
+        /// <summary>调试用：设了环境变量 PS2KT_TRACE 才写文件（双击键帽链路排查）。</summary>
+        private static void Trace(string text)
+        {
+            string path = Environment.GetEnvironmentVariable("PS2KT_TRACE");
+            if (string.IsNullOrEmpty(path)) return;
+            try { File.AppendAllText(path, DateTime.Now.ToString("HH:mm:ss.fff") + " " + text + Environment.NewLine); }
+            catch { }
+        }
+
+        /// <summary>
+        /// WinForms 的 Button 默认把双击吞掉（不置 StandardDoubleClick），键帽要用 DoubleClick
+        /// 直接进宏编辑器，得自己把这两个样式打开。
+        /// </summary>
+        private class KeyButton : Button
+        {
+            public KeyButton()
+            {
+                SetStyle(ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
+            }
         }
 
         private class ComboItem

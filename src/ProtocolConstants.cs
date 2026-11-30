@@ -36,6 +36,16 @@ namespace Ps2KeymapTool
         public const int QuickMacroBytes = QuickMacroCount * QuickMacroLength;
 
         /// <summary>
+        /// 键值 → 宏槽位的起点（固件 keymap.h）：
+        /// KEY_CST_MAC1 = 189 … 200 对应自定义宏 1..12；
+        /// KEY_MAC1 = 201 … 212 对应快速宏 1..12；
+        /// KEY_dualAction = 213，214..237 对应 Dual Act1..24。
+        /// </summary>
+        public const int CustomMacroKeyFirst = 189;
+        public const int QuickMacroKeyFirst = 201;
+        public const int DualActionKeyFirst = 214;
+
+        /// <summary>
         /// 本机 np21 实物占用的 8×15 固件矩阵槽位。
         /// 顺序：4 列 × 6 排；长键由重复槽位镜像，不单独生成按钮。
         /// </summary>
