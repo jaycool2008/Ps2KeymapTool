@@ -8,7 +8,7 @@ namespace Ps2KeymapTool
 {
     public class MainForm : Form
     {
-        public const string Version = "1.4.0";
+        public const string Version = "1.5.0";
 
         // 键值 → 宏槽位：CST Mac1..12 = 189..200，Macro1..12（快速宏）= 201..212，Dual Act1..24 = 214..237
         private const int CustomMacroFirst = ProtocolConstants.CustomMacroKeyFirst;
@@ -175,11 +175,7 @@ namespace Ps2KeymapTool
             flow.AutoScroll = false;
             top.Controls.Add(flow);
 
-            AddToolButton(flow, "读取键位", delegate { ReadKeymap(); });
-            AddToolButton(flow, "读取自定义宏", delegate { ReadMacro(); });
-            AddToolButton(flow, "读取双动", delegate { ReadDual(); });
-            AddToolButton(flow, "读取快速宏", delegate { ReadQuickMacro(); });
-            AddToolButton(flow, "读取选项", delegate { ReadOptions(); });
+            AddToolButton(flow, "读取全部", delegate { ReadAll(); }, true);
             AddToolButton(flow, "保存键位", delegate { SaveJson(); });
             AddToolButton(flow, "打开键位", delegate { LoadJson(); });
             AddToolButton(flow, "导出 Flash HEX", delegate { ExportHex(); });
@@ -351,8 +347,6 @@ namespace Ps2KeymapTool
             Button edit = MakeButton("打开编辑器", delegate { EditCustomMacro(); }, true);
             edit.MinimumSize = new Size(120, 36);
             actions.Controls.Add(edit);
-            actions.Controls.Add(MakeButton("导出 Flash HEX", delegate { ExportHex(); }));
-            actions.Controls.Add(MakeButton("刷写 Flash", delegate { FlashToDevice(); }, true));
 
             _customSummary = MakeLabel("");
             _customSummary.AutoSize = false;
@@ -361,7 +355,7 @@ namespace Ps2KeymapTool
             _customSummary.Size = new Size(500, 70);
             editor.Controls.Add(_customSummary);
 
-            Label note = MakeLabel("左边双击某个动作也能直接打开编辑器。编辑完先「导出 Flash HEX」保存文件，或直接「刷写 Flash」写进键盘（会连键位、双动一起写）。");
+            Label note = MakeLabel("左边双击某个动作也能直接打开编辑器。编辑完用上方工具条的「刷写 Flash」写进键盘（会连键位、双动一起写），或先「导出 Flash HEX」留个文件。");
             note.Location = new Point(20, 220);
             note.Size = new Size(500, 90);
             note.ForeColor = Muted;
@@ -435,7 +429,7 @@ namespace Ps2KeymapTool
             _quickSummary.Size = new Size(500, 70);
             editor.Controls.Add(_quickSummary);
 
-            Label note = MakeLabel("快速宏存在 EEPROM，改完点「写回快速宏」直接生效，不用刷 Flash。双击左边某个动作也能打开编辑器。");
+            Label note = MakeLabel("快速宏存在 EEPROM，改完点「写回快速宏」直接生效，不用刷 Flash。也可以回「键位」页双击这个键直接进来改。");
             note.Location = new Point(20, 220);
             note.Size = new Size(500, 90);
             note.ForeColor = Muted;
@@ -576,7 +570,6 @@ namespace Ps2KeymapTool
             actions.Size = new Size(900, 44);
             actions.WrapContents = false;
             head.Controls.Add(actions);
-            actions.Controls.Add(MakeButton("读取选项", delegate { ReadOptions(); }, true));
             actions.Controls.Add(MakeButton("写入修改项", delegate { WriteOptions(); }, true));
 
             _optionVersionLabel = MakeLabel("未读取");
@@ -1116,6 +1109,42 @@ namespace Ps2KeymapTool
             RefreshQuick();
             Log("已编辑 KEY MAC " + (index + 1) + "：" + _qmacro.Macros[index].Count + " 步（尚未写入，需「写回快速宏」生效）");
             _statusLabel.Text = "已改 KEY MAC " + (index + 1) + "，写回快速宏后生效";
+        }
+
+        /// <summary>一键读取板内全部内容：键位、自定义宏、双动、快速宏、选项。</summary>
+        private void ReadAll()
+        {
+            Cursor current = Cursor;
+            Cursor = Cursors.WaitCursor;
+            _statusLabel.Text = "正在读取全部…";
+            try
+            {
+                ReadKeymap();
+                ReadMacro();
+                ReadDual();
+                ReadQuickMacro();
+                ReadOptions();
+                Log("读取全部完成：键位 / 自定义宏 / 双动 / 快速宏 / 选项");
+                _statusLabel.Text = "已读取全部（键位 / 自定义宏 / 双动 / 快速宏 / 选项）";
+            }
+            finally
+            {
+                Cursor = current;
+            }
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            // 打开就自动读一遍，省得每次先点按钮。
+            BridgeResult r = DeviceBridge.Ready();
+            if (!r.Ok)
+            {
+                Log("没检测到键盘（20A0:422D），接上后点「读取全部」");
+                _statusLabel.Text = "未检测到键盘";
+                return;
+            }
+            ReadAll();
         }
 
         private void ReadKeymap()
