@@ -8,7 +8,7 @@ namespace Ps2KeymapTool
 {
     public class MainForm : Form
     {
-        public const string Version = "1.6.1";
+        public const string Version = "1.6.2";
 
         // 键值 → 宏槽位：CST Mac1..12 = 189..200，Macro1..12（快速宏）= 201..212，Dual Act1..24 = 214..237
         private const int CustomMacroFirst = ProtocolConstants.CustomMacroKeyFirst;
@@ -43,7 +43,6 @@ namespace Ps2KeymapTool
         private Panel _quickPanel;
         private Panel _dualPanel;
         private Panel _optionsPanel;
-        private Panel _logPanel;
         private Button[] _tabButtons;
 
         private ListView _customLib;     // 宏库：12 个宏各一行，动作数 / 占用 / 挂在键 / 内容摘要
@@ -98,13 +97,11 @@ namespace Ps2KeymapTool
             _quickPanel = CreateContentPanel();
             _dualPanel = CreateContentPanel();
             _optionsPanel = CreateContentPanel();
-            _logPanel = CreateContentPanel();
             Controls.Add(_keyPanel);
             Controls.Add(_customPanel);
             Controls.Add(_quickPanel);
             Controls.Add(_dualPanel);
             Controls.Add(_optionsPanel);
-            Controls.Add(_logPanel);
 
             BuildKeyTab(_keyPanel);
             BuildCustomTab(_customPanel);
@@ -112,16 +109,30 @@ namespace Ps2KeymapTool
             BuildDualTab(_dualPanel);
             BuildOptionsTab(_optionsPanel);
 
+            // 日志条固定在主界面底部，所有页签下都实时可见（取代原来的「日志」页签）。
+            // 先建好，最后加进 Controls（索引最高 = 最先布局，从窗口底边留出位置）。
+            Panel logStrip = new Panel();
+            logStrip.Dock = DockStyle.Bottom;
+            logStrip.Height = 132;
+            logStrip.BackColor = Surface;
+            logStrip.Padding = new Padding(10, 8, 10, 10);
+            logStrip.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Line))
+                    e.Graphics.DrawLine(pen, 0, 0, logStrip.ClientSize.Width, 0);
+            };
+
             _log = new TextBox();
             _log.Dock = DockStyle.Fill;
             _log.Multiline = true;
             _log.ScrollBars = ScrollBars.Vertical;
             _log.ReadOnly = true;
+            _log.BorderStyle = BorderStyle.None;
             _log.BackColor = Surface;
+            _log.ForeColor = Ink2;
             _log.Font = new Font("Consolas", 9.5F);
-            _log.Margin = new Padding(12);
-            _logPanel.Padding = new Padding(12);
-            _logPanel.Controls.Add(_log);
+            _log.Text = "日志：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine;
+            logStrip.Controls.Add(_log);
 
             Panel tabBar = new Panel();
             tabBar.Dock = DockStyle.Top;
@@ -135,7 +146,7 @@ namespace Ps2KeymapTool
             tabFlow.WrapContents = false;
             tabBar.Controls.Add(tabFlow);
 
-            string[] tabNames = { "键位", "自定义宏", "快速宏", "选项", "日志", "双动键" };
+            string[] tabNames = { "键位", "自定义宏", "快速宏", "选项", "双动键" };
             _tabButtons = new Button[tabNames.Length];
             for (int i = 0; i < tabNames.Length; i++)
             {
@@ -184,6 +195,7 @@ namespace Ps2KeymapTool
 
             Controls.SetChildIndex(top, Controls.Count - 1);
             Controls.SetChildIndex(tabBar, Controls.Count - 2);
+            Controls.Add(logStrip);
 
             FillKeyCombo(_keyCombo);
             RefreshGrid();
@@ -892,7 +904,7 @@ namespace Ps2KeymapTool
 
         private void SwitchTab(int index)
         {
-            Panel[] panels = { _keyPanel, _customPanel, _quickPanel, _optionsPanel, _logPanel, _dualPanel };
+            Panel[] panels = { _keyPanel, _customPanel, _quickPanel, _optionsPanel, _dualPanel };
             for (int i = 0; i < panels.Length; i++)
             {
                 panels[i].Visible = i == index;
@@ -906,7 +918,7 @@ namespace Ps2KeymapTool
             if (index == 1 && !_customLoaded) ReadMacro();
             if (index == 2 && !_quickLoaded) ReadQuickMacro();
             if (index == 3 && _options == null) ReadOptions();
-            if (index == 5 && !_dualLoaded) ReadDual();
+            if (index == 4 && !_dualLoaded) ReadDual();
         }
 
         private static int[,] BuildPhysicalLayout()
@@ -995,7 +1007,7 @@ namespace Ps2KeymapTool
             }
             if (idx >= DualActionFirst && idx < DualActionFirst + DualActionModel.Count)
             {
-                SwitchTab(5);
+                SwitchTab(4);
                 SelectDualRow(idx - DualActionFirst);
                 _statusLabel.Text = "已跳到 Dual Act" + (idx - DualActionFirst + 1) + "，改完点「应用到这一项」再刷写 Flash";
                 return;
