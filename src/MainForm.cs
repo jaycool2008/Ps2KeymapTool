@@ -8,7 +8,7 @@ namespace Ps2KeymapTool
 {
     public class MainForm : Form
     {
-        public const string Version = "1.6.0";
+        public const string Version = "1.6.1";
 
         // 键值 → 宏槽位：CST Mac1..12 = 189..200，Macro1..12（快速宏）= 201..212，Dual Act1..24 = 214..237
         private const int CustomMacroFirst = ProtocolConstants.CustomMacroKeyFirst;
@@ -296,16 +296,17 @@ namespace Ps2KeymapTool
 
         private void BuildCustomTab(Panel page)
         {
-            Panel[] panels = NewSplit(page, 600);
+            Panel[] panels = NewSplit(page, 700);
             Panel left = panels[0];
             Panel right = panels[1];
 
-            // 左：宏库。12 个宏各占一行，记录动作数、占用步数、挂在哪些键、内容摘要；
+            // 左：宏库。12 个宏各占一行，记录动作数、占用步数、挂在哪些键、完整内容；
             // 取代原来的「宏编号」下拉框。
             _customLib = MakeLibraryList();
             _customLib.Dock = DockStyle.Fill;
             _customLib.SelectedIndexChanged += delegate { LoadCustomSelection(); };
             _customLib.DoubleClick += delegate { EditCustomMacro(); };
+            HookLibraryTip(_customLib);
             left.Controls.Add(_customLib);
 
             Panel libHead = new Panel();
@@ -376,7 +377,7 @@ namespace Ps2KeymapTool
 
         private void BuildQuickTab(Panel page)
         {
-            Panel[] panels = NewSplit(page, 600);
+            Panel[] panels = NewSplit(page, 700);
             Panel left = panels[0];
             Panel right = panels[1];
 
@@ -385,6 +386,7 @@ namespace Ps2KeymapTool
             _quickLib.Dock = DockStyle.Fill;
             _quickLib.SelectedIndexChanged += delegate { LoadQuickSelection(); };
             _quickLib.DoubleClick += delegate { EditQuickMacro(); };
+            HookLibraryTip(_quickLib);
             left.Controls.Add(_quickLib);
 
             Panel libHead = new Panel();
@@ -721,12 +723,12 @@ namespace Ps2KeymapTool
             list.SmallImageList = new ImageList();
             list.SmallImageList.ImageSize = new Size(1, 26);
             list.Columns.Add("#", 56);
-            list.Columns.Add("动作", hasDelay ? 340 : 440);
+            list.Columns.Add("动作", hasDelay ? 260 : 360);
             if (hasDelay) list.Columns.Add("做完等", 96);
             return list;
         }
 
-        /// <summary>宏库列表：每个宏一行，宏名 / 动作数 / 占用 / 挂在键 / 内容摘要。</summary>
+        /// <summary>宏库列表：每个宏一行，宏名 / 动作数 / 占用 / 挂在键 / 完整内容（列宽随内容自动撑开）。</summary>
         private ListView MakeLibraryList()
         {
             ListView list = new ListView();
@@ -744,8 +746,40 @@ namespace Ps2KeymapTool
             list.Columns.Add("动作", 48);
             list.Columns.Add("已用", 66);
             list.Columns.Add("挂在键", 132);
-            list.Columns.Add("内容", 240);
+            list.Columns.Add("内容", 640);
             return list;
+        }
+
+        private ToolTip _libTip = new ToolTip();
+
+        /// <summary>宏库「内容」太长放不下时，悬停浮提示显示全文。</summary>
+        private void HookLibraryTip(ListView lib)
+        {
+            lib.MouseMove += delegate(object s, MouseEventArgs e)
+            {
+                ListViewHitTestInfo hit = lib.HitTest(e.Location);
+                string text = "";
+                if (hit.Item != null && hit.Item.SubItems.Count >= 5) text = hit.Item.SubItems[4].Text;
+                if (text.Length > 500) text = text.Substring(0, 500) + "…";
+                if (_libTip.GetToolTip(lib) != text) _libTip.SetToolTip(lib, text);
+            };
+            lib.MouseLeave += delegate { _libTip.SetToolTip(lib, null); };
+        }
+
+        /// <summary>把「内容」列撑到 12 行里最长的那条（240 到 1200 之间），放不下的靠横向滚动 + 悬停提示。</summary>
+        private void SizeContentColumn(ListView lib)
+        {
+            if (lib.Columns.Count < 5 || lib.Items.Count == 0) return;
+            using (Graphics g = lib.CreateGraphics())
+            {
+                int max = 0;
+                foreach (ListViewItem it in lib.Items)
+                {
+                    if (it.SubItems.Count >= 5)
+                        max = Math.Max(max, (int)g.MeasureString(it.SubItems[4].Text, lib.Font).Width);
+                }
+                lib.Columns[4].Width = Math.Max(240, Math.Min(1200, max + 24));
+            }
         }
 
         private Label MakeLabel(string text)
@@ -1125,6 +1159,7 @@ namespace Ps2KeymapTool
                 _customLib.Items.Add(item);
             }
             _customLib.EndUpdate();
+            SizeContentColumn(_customLib);
             _customLib.Items[keep].Selected = true;
             _customLib.EnsureVisible(keep);
             LoadCustomSelection();
@@ -1189,6 +1224,7 @@ namespace Ps2KeymapTool
                 _quickLib.Items.Add(item);
             }
             _quickLib.EndUpdate();
+            SizeContentColumn(_quickLib);
             _quickLib.Items[keep].Selected = true;
             _quickLib.EnsureVisible(keep);
             LoadQuickSelection();
@@ -1423,13 +1459,12 @@ namespace Ps2KeymapTool
             return usage.Length == 0 ? "—" : usage;
         }
 
-        /// <summary>宏库「内容」列的摘要：前几个动作拼成一行，超出的省略。</summary>
+        /// <summary>宏库「内容」列：把全部动作按顺序拼出来，不截断。</summary>
         private static string StepsDigest(List<MacroStep> steps)
         {
             if (steps.Count == 0) return "（空）";
             List<string> parts = new List<string>();
-            for (int i = 0; i < steps.Count && parts.Count < 7; i++) parts.Add(steps[i].Caption.Trim());
-            if (steps.Count > 7) parts.Add("…");
+            for (int i = 0; i < steps.Count; i++) parts.Add(steps[i].Caption.Trim());
             return string.Join(" → ", parts.ToArray());
         }
 
