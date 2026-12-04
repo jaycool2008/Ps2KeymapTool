@@ -8,7 +8,7 @@ namespace Ps2KeymapTool
 {
     public class MainForm : Form
     {
-        public const string Version = "1.5.0";
+        public const string Version = "1.6.0";
 
         // 键值 → 宏槽位：CST Mac1..12 = 189..200，Macro1..12（快速宏）= 201..212，Dual Act1..24 = 214..237
         private const int CustomMacroFirst = ProtocolConstants.CustomMacroKeyFirst;
@@ -27,6 +27,7 @@ namespace Ps2KeymapTool
         private int _dualIndex;
         private int _lastClickSlot = -1;
         private DateTime _lastClickTime = DateTime.MinValue;
+        private bool _keymapLoaded;
         private bool _dualLoaded;
         private bool _customLoaded;
         private bool _quickLoaded;
@@ -45,12 +46,12 @@ namespace Ps2KeymapTool
         private Panel _logPanel;
         private Button[] _tabButtons;
 
-        private ComboBox _customMacroCombo;
+        private ListView _customLib;     // 宏库：12 个宏各一行，动作数 / 占用 / 挂在键 / 内容摘要
         private ListView _customList;
         private Label _customCountLabel;
         private Label _customSummary;
 
-        private ComboBox _quickMacroCombo;
+        private ListView _quickLib;
         private ListView _quickList;
         private Label _quickCountLabel;
         private Label _quickSummary;
@@ -134,7 +135,7 @@ namespace Ps2KeymapTool
             tabFlow.WrapContents = false;
             tabBar.Controls.Add(tabFlow);
 
-            string[] tabNames = { "键位", "双动键", "自定义宏", "快速宏", "选项", "日志" };
+            string[] tabNames = { "键位", "自定义宏", "快速宏", "选项", "日志", "双动键" };
             _tabButtons = new Button[tabNames.Length];
             for (int i = 0; i < tabNames.Length; i++)
             {
@@ -295,54 +296,63 @@ namespace Ps2KeymapTool
 
         private void BuildCustomTab(Panel page)
         {
-            Panel[] panels = NewSplit(page, 560);
+            Panel[] panels = NewSplit(page, 600);
             Panel left = panels[0];
             Panel right = panels[1];
 
-            Panel listHead = new Panel();
-            listHead.Dock = DockStyle.Top;
-            listHead.Height = 42;
-            listHead.BackColor = Surface;
-            left.Controls.Add(listHead);
+            // 左：宏库。12 个宏各占一行，记录动作数、占用步数、挂在哪些键、内容摘要；
+            // 取代原来的「宏编号」下拉框。
+            _customLib = MakeLibraryList();
+            _customLib.Dock = DockStyle.Fill;
+            _customLib.SelectedIndexChanged += delegate { LoadCustomSelection(); };
+            _customLib.DoubleClick += delegate { EditCustomMacro(); };
+            left.Controls.Add(_customLib);
+
+            Panel libHead = new Panel();
+            libHead.Dock = DockStyle.Top;
+            libHead.Height = 36;
+            libHead.BackColor = Surface;
+            left.Controls.Add(libHead);
+
+            Label libLabel = MakeLabel("自定义宏库 · CST Mac 1-12");
+            libLabel.Location = new Point(16, 10);
+            libHead.Controls.Add(libLabel);
+
+            Label libNote = MakeLabel("双击一行直接编辑");
+            libNote.ForeColor = Muted;
+            libNote.Location = new Point(260, 10);
+            libHead.Controls.Add(libNote);
+
+            // 右：选中宏的动作明细（添加顺序：先 Fill 再上下条，保证 Fill 拿到中间剩余空间）
+            Panel detail = new Panel();
+            detail.Dock = DockStyle.Fill;
+            detail.BackColor = Surface;
+            detail.Padding = new Padding(16);
+            right.Controls.Add(detail);
 
             _customList = MakeList(true);
-            _customList.Location = new Point(0, 42);
-            _customList.Size = new Size(left.ClientSize.Width, left.ClientSize.Height - 42);
-            _customList.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            _customList.DoubleClick += delegate { EditCustomMacro(); };
-            left.Controls.Add(_customList);
+            _customList.Dock = DockStyle.Fill;
+            detail.Controls.Add(_customList);
 
-            Label macroLabel = MakeLabel("宏编号");
-            macroLabel.Location = new Point(16, 12);
-            listHead.Controls.Add(macroLabel);
-
-            _customMacroCombo = new ComboBox();
-            StyleCombo(_customMacroCombo);
-            _customMacroCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            _customMacroCombo.Location = new Point(92, 9);
-            _customMacroCombo.Width = 150;
-            for (int i = 1; i <= ProtocolConstants.CustomMacroCount; i++) _customMacroCombo.Items.Add("CST Mac " + i);
-            _customMacroCombo.SelectedIndex = 0;
-            _customMacroCombo.SelectedIndexChanged += delegate { _customIndex = _customMacroCombo.SelectedIndex; RefreshCustom(); };
-            listHead.Controls.Add(_customMacroCombo);
+            Panel bottom = new Panel();
+            bottom.Dock = DockStyle.Bottom;
+            bottom.Height = 158;
+            bottom.BackColor = Surface;
+            detail.Controls.Add(bottom);
 
             _customCountLabel = MakeLabel("");
+            _customCountLabel.AutoSize = false;
             _customCountLabel.ForeColor = Muted;
-            _customCountLabel.Location = new Point(270, 12);
-            listHead.Controls.Add(_customCountLabel);
-
-            Panel editor = new Panel();
-            editor.Dock = DockStyle.Fill;
-            editor.BackColor = Surface;
-            editor.Padding = new Padding(20);
-            right.Controls.Add(editor);
+            _customCountLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _customCountLabel.Dock = DockStyle.Top;
+            _customCountLabel.Height = 28;
+            detail.Controls.Add(_customCountLabel);
 
             FlowLayoutPanel actions = new FlowLayoutPanel();
-            actions.Location = new Point(20, 20);
-            actions.Size = new Size(500, 110);
+            actions.Location = new Point(4, 6);
+            actions.Size = new Size(520, 44);
             actions.WrapContents = true;
-            actions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            editor.Controls.Add(actions);
+            bottom.Controls.Add(actions);
 
             Button edit = MakeButton("打开编辑器", delegate { EditCustomMacro(); }, true);
             edit.MinimumSize = new Size(120, 36);
@@ -351,69 +361,77 @@ namespace Ps2KeymapTool
             _customSummary = MakeLabel("");
             _customSummary.AutoSize = false;
             _customSummary.ForeColor = Ink2;
-            _customSummary.Location = new Point(20, 140);
-            _customSummary.Size = new Size(500, 70);
-            editor.Controls.Add(_customSummary);
+            _customSummary.Location = new Point(4, 56);
+            _customSummary.Size = new Size(520, 52);
+            bottom.Controls.Add(_customSummary);
 
-            Label note = MakeLabel("左边双击某个动作也能直接打开编辑器。编辑完用上方工具条的「刷写 Flash」写进键盘（会连键位、双动一起写），或先「导出 Flash HEX」留个文件。");
-            note.Location = new Point(20, 220);
-            note.Size = new Size(500, 90);
+            Label note = MakeLabel("双击宏库一行直接打开编辑器。编辑完用上方工具条的「刷写 Flash」写进键盘（会连键位、双动一起写），或先「导出 Flash HEX」留个文件。");
+            note.Location = new Point(4, 112);
+            note.Size = new Size(520, 40);
             note.ForeColor = Muted;
             note.AutoSize = false;
             note.TextAlign = ContentAlignment.TopLeft;
-            editor.Controls.Add(note);
+            bottom.Controls.Add(note);
         }
 
         private void BuildQuickTab(Panel page)
         {
-            Panel[] panels = NewSplit(page, 560);
+            Panel[] panels = NewSplit(page, 600);
             Panel left = panels[0];
             Panel right = panels[1];
 
-            Panel listHead = new Panel();
-            listHead.Dock = DockStyle.Top;
-            listHead.Height = 42;
-            listHead.BackColor = Surface;
-            left.Controls.Add(listHead);
+            // 左：快速宏库（EEPROM，12 个），同样取代下拉框。
+            _quickLib = MakeLibraryList();
+            _quickLib.Dock = DockStyle.Fill;
+            _quickLib.SelectedIndexChanged += delegate { LoadQuickSelection(); };
+            _quickLib.DoubleClick += delegate { EditQuickMacro(); };
+            left.Controls.Add(_quickLib);
+
+            Panel libHead = new Panel();
+            libHead.Dock = DockStyle.Top;
+            libHead.Height = 36;
+            libHead.BackColor = Surface;
+            left.Controls.Add(libHead);
+
+            Label libLabel = MakeLabel("快速宏库 · KEY MAC 1-12");
+            libLabel.Location = new Point(16, 10);
+            libHead.Controls.Add(libLabel);
+
+            Label libNote = MakeLabel("双击一行直接编辑");
+            libNote.ForeColor = Muted;
+            libNote.Location = new Point(260, 10);
+            libHead.Controls.Add(libNote);
+
+            // 右：选中宏的动作明细
+            Panel detail = new Panel();
+            detail.Dock = DockStyle.Fill;
+            detail.BackColor = Surface;
+            detail.Padding = new Padding(16);
+            right.Controls.Add(detail);
 
             _quickList = MakeList(false);
-            _quickList.Location = new Point(0, 42);
-            _quickList.Size = new Size(left.ClientSize.Width, left.ClientSize.Height - 42);
-            _quickList.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            _quickList.DoubleClick += delegate { EditQuickMacro(); };
-            left.Controls.Add(_quickList);
+            _quickList.Dock = DockStyle.Fill;
+            detail.Controls.Add(_quickList);
 
-            Label macroLabel = MakeLabel("宏编号");
-            macroLabel.Location = new Point(16, 12);
-            listHead.Controls.Add(macroLabel);
-
-            _quickMacroCombo = new ComboBox();
-            StyleCombo(_quickMacroCombo);
-            _quickMacroCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            _quickMacroCombo.Location = new Point(92, 9);
-            _quickMacroCombo.Width = 150;
-            for (int i = 1; i <= ProtocolConstants.QuickMacroCount; i++) _quickMacroCombo.Items.Add("KEY MAC " + i);
-            _quickMacroCombo.SelectedIndex = 0;
-            _quickMacroCombo.SelectedIndexChanged += delegate { _quickIndex = _quickMacroCombo.SelectedIndex; RefreshQuick(); };
-            listHead.Controls.Add(_quickMacroCombo);
+            Panel bottom = new Panel();
+            bottom.Dock = DockStyle.Bottom;
+            bottom.Height = 158;
+            bottom.BackColor = Surface;
+            detail.Controls.Add(bottom);
 
             _quickCountLabel = MakeLabel("");
+            _quickCountLabel.AutoSize = false;
             _quickCountLabel.ForeColor = Muted;
-            _quickCountLabel.Location = new Point(270, 12);
-            listHead.Controls.Add(_quickCountLabel);
-
-            Panel editor = new Panel();
-            editor.Dock = DockStyle.Fill;
-            editor.BackColor = Surface;
-            editor.Padding = new Padding(20);
-            right.Controls.Add(editor);
+            _quickCountLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _quickCountLabel.Dock = DockStyle.Top;
+            _quickCountLabel.Height = 28;
+            detail.Controls.Add(_quickCountLabel);
 
             FlowLayoutPanel actions = new FlowLayoutPanel();
-            actions.Location = new Point(20, 20);
-            actions.Size = new Size(500, 110);
+            actions.Location = new Point(4, 6);
+            actions.Size = new Size(520, 44);
             actions.WrapContents = true;
-            actions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            editor.Controls.Add(actions);
+            bottom.Controls.Add(actions);
 
             Button edit = MakeButton("打开编辑器", delegate { EditQuickMacro(); }, true);
             edit.MinimumSize = new Size(120, 36);
@@ -425,17 +443,17 @@ namespace Ps2KeymapTool
             _quickSummary = MakeLabel("");
             _quickSummary.AutoSize = false;
             _quickSummary.ForeColor = Ink2;
-            _quickSummary.Location = new Point(20, 140);
-            _quickSummary.Size = new Size(500, 70);
-            editor.Controls.Add(_quickSummary);
+            _quickSummary.Location = new Point(4, 56);
+            _quickSummary.Size = new Size(520, 52);
+            bottom.Controls.Add(_quickSummary);
 
-            Label note = MakeLabel("快速宏存在 EEPROM，改完点「写回快速宏」直接生效，不用刷 Flash。也可以回「键位」页双击这个键直接进来改。");
-            note.Location = new Point(20, 220);
-            note.Size = new Size(500, 90);
+            Label note = MakeLabel("快速宏存在 EEPROM，改完点「写回快速宏」直接生效，不用刷 Flash；也可以回「键位」页双击这个键直接进来改。");
+            note.Location = new Point(4, 112);
+            note.Size = new Size(520, 40);
             note.ForeColor = Muted;
             note.AutoSize = false;
             note.TextAlign = ContentAlignment.TopLeft;
-            editor.Controls.Add(note);
+            bottom.Controls.Add(note);
         }
 
         private void BuildDualTab(Panel page)
@@ -703,8 +721,30 @@ namespace Ps2KeymapTool
             list.SmallImageList = new ImageList();
             list.SmallImageList.ImageSize = new Size(1, 26);
             list.Columns.Add("#", 56);
-            list.Columns.Add("动作", hasDelay ? 380 : 480);
-            if (hasDelay) list.Columns.Add("做完等", 100);
+            list.Columns.Add("动作", hasDelay ? 340 : 440);
+            if (hasDelay) list.Columns.Add("做完等", 96);
+            return list;
+        }
+
+        /// <summary>宏库列表：每个宏一行，宏名 / 动作数 / 占用 / 挂在键 / 内容摘要。</summary>
+        private ListView MakeLibraryList()
+        {
+            ListView list = new ListView();
+            list.View = View.Details;
+            list.FullRowSelect = true;
+            list.GridLines = false;
+            list.BorderStyle = BorderStyle.None;
+            list.BackColor = Surface;
+            list.ForeColor = Ink;
+            list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+            list.HideSelection = false;
+            list.SmallImageList = new ImageList();
+            list.SmallImageList.ImageSize = new Size(1, 26);
+            list.Columns.Add("宏", 84);
+            list.Columns.Add("动作", 48);
+            list.Columns.Add("已用", 66);
+            list.Columns.Add("挂在键", 132);
+            list.Columns.Add("内容", 240);
             return list;
         }
 
@@ -818,7 +858,7 @@ namespace Ps2KeymapTool
 
         private void SwitchTab(int index)
         {
-            Panel[] panels = { _keyPanel, _dualPanel, _customPanel, _quickPanel, _optionsPanel, _logPanel };
+            Panel[] panels = { _keyPanel, _customPanel, _quickPanel, _optionsPanel, _logPanel, _dualPanel };
             for (int i = 0; i < panels.Length; i++)
             {
                 panels[i].Visible = i == index;
@@ -829,10 +869,10 @@ namespace Ps2KeymapTool
                     _tabButtons[i].FlatAppearance.MouseOverBackColor = i == index ? AccentDark : Surface2;
                 }
             }
-            if (index == 1 && !_dualLoaded) ReadDual();
-            if (index == 2 && !_customLoaded) ReadMacro();
-            if (index == 3 && !_quickLoaded) ReadQuickMacro();
-            if (index == 4 && _options == null) ReadOptions();
+            if (index == 1 && !_customLoaded) ReadMacro();
+            if (index == 2 && !_quickLoaded) ReadQuickMacro();
+            if (index == 3 && _options == null) ReadOptions();
+            if (index == 5 && !_dualLoaded) ReadDual();
         }
 
         private static int[,] BuildPhysicalLayout()
@@ -921,7 +961,7 @@ namespace Ps2KeymapTool
             }
             if (idx >= DualActionFirst && idx < DualActionFirst + DualActionModel.Count)
             {
-                SwitchTab(1);
+                SwitchTab(5);
                 SelectDualRow(idx - DualActionFirst);
                 _statusLabel.Text = "已跳到 Dual Act" + (idx - DualActionFirst + 1) + "，改完点「应用到这一项」再刷写 Flash";
                 return;
@@ -936,13 +976,13 @@ namespace Ps2KeymapTool
                 ReadMacro();
                 if (!_customLoaded)
                 {
-                    _statusLabel.Text = "没读到板内自定义宏，先点工具条「读取自定义宏」";
+                    _statusLabel.Text = "没读到板内自定义宏，先点工具条「读取全部」";
                     return;
                 }
             }
             if (index < 0 || index >= _customMacros.Macros.Length) return;
-            if (_customMacroCombo != null) _customMacroCombo.SelectedIndex = index;
-            else { _customIndex = index; RefreshCustom(); }
+            SwitchTab(1);
+            SelectCustomRow(index);
             EditCustomMacroAt(index, where);
         }
 
@@ -953,14 +993,31 @@ namespace Ps2KeymapTool
                 ReadQuickMacro();
                 if (!_quickLoaded)
                 {
-                    _statusLabel.Text = "没读到板内快速宏，先点工具条「读取快速宏」";
+                    _statusLabel.Text = "没读到板内快速宏，先点工具条「读取全部」";
                     return;
                 }
             }
             if (index < 0 || index >= _qmacro.Macros.Length) return;
-            if (_quickMacroCombo != null) _quickMacroCombo.SelectedIndex = index;
-            else { _quickIndex = index; RefreshQuick(); }
+            SwitchTab(2);
+            SelectQuickRow(index);
             EditQuickMacroAt(index, where);
+        }
+
+        /// <summary>在宏库里选中第 index 个宏（0 起）。</summary>
+        private void SelectCustomRow(int index)
+        {
+            if (_customLib == null || index < 0 || index >= _customLib.Items.Count) return;
+            _customLib.Items[index].Selected = true;
+            _customLib.EnsureVisible(index);
+            LoadCustomSelection();
+        }
+
+        private void SelectQuickRow(int index)
+        {
+            if (_quickLib == null || index < 0 || index >= _quickLib.Items.Count) return;
+            _quickLib.Items[index].Selected = true;
+            _quickLib.EnsureVisible(index);
+            LoadQuickSelection();
         }
 
         /// <summary>在双动列表里选中第 index 项（0 起）。</summary>
@@ -982,6 +1039,9 @@ namespace Ps2KeymapTool
                 if (dup.Value == _selected) _model.Bytes[dup.Key, _layer] = (byte)item.Value;
             }
             RefreshGrid();
+            // 宏库的「挂在键」列跟着键位走；只重画列表，选中行保持不变
+            if (_customLib != null) RefreshCustom();
+            if (_quickLib != null) RefreshQuick();
         }
 
         private void RefreshGrid()
@@ -1033,42 +1093,140 @@ namespace Ps2KeymapTool
             return text;
         }
 
+        /// <summary>重画自定义宏库（12 行），并保持原来的选中行。</summary>
         private void RefreshCustom()
         {
+            if (_customLib == null) return;
+            int keep = _customLib.SelectedIndices.Count > 0 ? _customLib.SelectedIndices[0] : _customIndex;
+            if (keep < 0 || keep >= ProtocolConstants.CustomMacroCount) keep = 0;
+            _customLib.BeginUpdate();
+            _customLib.Items.Clear();
+            for (int i = 0; i < ProtocolConstants.CustomMacroCount; i++)
+            {
+                ListViewItem item = new ListViewItem("CST Mac " + (i + 1));
+                if (_customLoaded)
+                {
+                    List<MacroStep> steps = MacroStep.FromEvents(_customMacros.Macros[i], true);
+                    int used = MacroStep.UsedEvents(steps);
+                    item.SubItems.Add(steps.Count.ToString());
+                    item.SubItems.Add(used + "/" + (ProtocolConstants.CustomMacroLength / 2));
+                    item.SubItems.Add(UsageText(MacroUsage(ProtocolConstants.CustomMacroKeyFirst + i)));
+                    item.SubItems.Add(StepsDigest(steps));
+                    item.ForeColor = used == 0 ? Muted : Ink;
+                }
+                else
+                {
+                    item.SubItems.Add("—");
+                    item.SubItems.Add("未读取");
+                    item.SubItems.Add(UsageText(MacroUsage(ProtocolConstants.CustomMacroKeyFirst + i)));
+                    item.SubItems.Add("—");
+                    item.ForeColor = Muted;
+                }
+                _customLib.Items.Add(item);
+            }
+            _customLib.EndUpdate();
+            _customLib.Items[keep].Selected = true;
+            _customLib.EnsureVisible(keep);
+            LoadCustomSelection();
+        }
+
+        private void LoadCustomSelection()
+        {
+            if (_customLib == null || _customLib.SelectedIndices.Count == 0) return;
+            _customIndex = _customLib.SelectedIndices[0];
+            RefreshCustomDetail();
+        }
+
+        /// <summary>右侧动作明细：当前选中宏的逐行动作。</summary>
+        private void RefreshCustomDetail()
+        {
+            if (_customList == null) return;
             List<MacroStep> steps = MacroStep.FromEvents(_customMacros.Macros[_customIndex], true);
             FillStepList(_customList, steps);
             int used = MacroStep.UsedEvents(steps);
             int cap = ProtocolConstants.CustomMacroLength / 2;
             if (_customCountLabel != null)
             {
-                _customCountLabel.Text = "已用 " + used + " / " + cap + " 步";
+                _customCountLabel.Text = "CST Mac " + (_customIndex + 1) + " · 已用 " + used + " / " + cap + " 步"
+                    + (_customLoaded ? "" : " · 还没读取，点工具条「读取全部」");
                 _customCountLabel.ForeColor = used >= cap ? Accent : Muted;
             }
             if (_customSummary != null)
             {
-                _customSummary.Text = "CST Mac " + (_customIndex + 1) + "\n" + StepSummary(steps, cap, true);
+                _customSummary.Text = _customLoaded ? StepSummary(steps, cap, true) : "";
             }
         }
 
+        /// <summary>重画快速宏库（12 行），并保持原来的选中行。</summary>
         private void RefreshQuick()
         {
+            if (_quickLib == null) return;
+            int keep = _quickLib.SelectedIndices.Count > 0 ? _quickLib.SelectedIndices[0] : _quickIndex;
+            if (keep < 0 || keep >= ProtocolConstants.QuickMacroCount) keep = 0;
+            _quickLib.BeginUpdate();
+            _quickLib.Items.Clear();
+            for (int i = 0; i < ProtocolConstants.QuickMacroCount; i++)
+            {
+                ListViewItem item = new ListViewItem("KEY MAC " + (i + 1));
+                if (_quickLoaded)
+                {
+                    List<MacroStep> steps = MacroStep.FromQuick(_qmacro.Macros[i]);
+                    int used = MacroStep.UsedEvents(steps);
+                    item.SubItems.Add(steps.Count.ToString());
+                    item.SubItems.Add(used + "/" + ProtocolConstants.QuickMacroLength);
+                    item.SubItems.Add(UsageText(MacroUsage(ProtocolConstants.QuickMacroKeyFirst + i)));
+                    item.SubItems.Add(StepsDigest(steps));
+                    item.ForeColor = used == 0 ? Muted : Ink;
+                }
+                else
+                {
+                    item.SubItems.Add("—");
+                    item.SubItems.Add("未读取");
+                    item.SubItems.Add(UsageText(MacroUsage(ProtocolConstants.QuickMacroKeyFirst + i)));
+                    item.SubItems.Add("—");
+                    item.ForeColor = Muted;
+                }
+                _quickLib.Items.Add(item);
+            }
+            _quickLib.EndUpdate();
+            _quickLib.Items[keep].Selected = true;
+            _quickLib.EnsureVisible(keep);
+            LoadQuickSelection();
+        }
+
+        private void LoadQuickSelection()
+        {
+            if (_quickLib == null || _quickLib.SelectedIndices.Count == 0) return;
+            _quickIndex = _quickLib.SelectedIndices[0];
+            RefreshQuickDetail();
+        }
+
+        private void RefreshQuickDetail()
+        {
+            if (_quickList == null) return;
             List<MacroStep> steps = MacroStep.FromQuick(_qmacro.Macros[_quickIndex]);
             FillStepList(_quickList, steps);
             int used = MacroStep.UsedEvents(steps);
             int cap = ProtocolConstants.QuickMacroLength;
             if (_quickCountLabel != null)
             {
-                _quickCountLabel.Text = "已用 " + used + " / " + cap + " 步";
+                _quickCountLabel.Text = "KEY MAC " + (_quickIndex + 1) + " · 已用 " + used + " / " + cap + " 步"
+                    + (_quickLoaded ? "" : " · 还没读取，点工具条「读取全部」");
                 _quickCountLabel.ForeColor = used >= cap ? Accent : Muted;
             }
             if (_quickSummary != null)
             {
-                _quickSummary.Text = "KEY MAC " + (_quickIndex + 1) + "\n" + StepSummary(steps, cap, false);
+                _quickSummary.Text = _quickLoaded ? StepSummary(steps, cap, false) : "";
             }
         }
 
         private void EditCustomMacro()
         {
+            if (!_customLoaded)
+            {
+                _statusLabel.Text = "还没读到板内自定义宏，先点工具条「读取全部」";
+                return;
+            }
             EditCustomMacroAt(_customIndex, null);
         }
 
@@ -1090,6 +1248,11 @@ namespace Ps2KeymapTool
 
         private void EditQuickMacro()
         {
+            if (!_quickLoaded)
+            {
+                _statusLabel.Text = "还没读到板内快速宏，先点工具条「读取全部」";
+                return;
+            }
             EditQuickMacroAt(_quickIndex, null);
         }
 
@@ -1117,19 +1280,33 @@ namespace Ps2KeymapTool
             Cursor current = Cursor;
             Cursor = Cursors.WaitCursor;
             _statusLabel.Text = "正在读取全部…";
+            List<string> failed = new List<string>();
             try
             {
-                ReadKeymap();
-                ReadMacro();
-                ReadDual();
-                ReadQuickMacro();
-                ReadOptions();
-                Log("读取全部完成：键位 / 自定义宏 / 双动 / 快速宏 / 选项");
-                _statusLabel.Text = "已读取全部（键位 / 自定义宏 / 双动 / 快速宏 / 选项）";
+                if (!ReadKeymap()) failed.Add("键位");
+                if (!ReadMacro()) failed.Add("自定义宏");
+                if (!ReadDual()) failed.Add("双动");
+                if (!ReadQuickMacro()) failed.Add("快速宏");
+                if (!ReadOptions()) failed.Add("选项");
+            }
+            catch (Exception ex)
+            {
+                // 万一哪一步抛了异常，也要把异常写进日志、把状态栏收尾，不能停在“正在读取”。
+                failed.Add("（出现异常）");
+                Log("读取全部时出现异常: " + ex.GetType().Name + ": " + ex.Message);
             }
             finally
             {
                 Cursor = current;
+            }
+            if (failed.Count == 0)
+            {
+                Log("读取全部完成：键位 / 自定义宏 / 双动 / 快速宏 / 选项");
+                _statusLabel.Text = "已读取全部（键位 / 自定义宏 / 双动 / 快速宏 / 选项）";
+            }
+            else
+            {
+                _statusLabel.Text = "读取全部：" + string.Join("、", failed.ToArray()) + " 没读到（原因见日志），可点「读取全部」重试";
             }
         }
 
@@ -1140,47 +1317,60 @@ namespace Ps2KeymapTool
             BridgeResult r = DeviceBridge.Ready();
             if (!r.Ok)
             {
-                Log("没检测到键盘（20A0:422D），接上后点「读取全部」");
+                // 键盘没接时 gbmgr 回 {"success":0, "message":"Error opening ps2avrGB device: ..."}，同样算没检测到。
+                Log("没检测到键盘（20A0:422D）" + (string.IsNullOrEmpty(r.Message) ? "" : "：" + r.Message) + "，接上后点「读取全部」");
                 _statusLabel.Text = "未检测到键盘";
                 return;
             }
             ReadAll();
         }
 
-        private void ReadKeymap()
+        /// <summary>读回完整数据才算成功；失败原因写进日志，返回 false。</summary>
+        private bool ReadKeymap()
         {
             BridgeResult r = DeviceBridge.ReadKeymap();
-            Log("读取键位: " + (r.Ok ? "成功" : "失败") + " " + r.Message);
-            if (r.Bytes != null)
-            {
-                _model = KeymapModel.FromReadBack(r.Bytes);
-                RefreshGrid();
-                _statusLabel.Text = "已读取";
-            }
+            bool ok = r.Ok && r.Bytes != null && r.Bytes.Length >= ProtocolConstants.Keys * ProtocolConstants.Layers;
+            Log("读取键位: " + (ok ? "成功" : "失败 " + FailureText(r)));
+            if (!ok) return false;
+            _model = KeymapModel.FromReadBack(r.Bytes);
+            _keymapLoaded = true;
+            RefreshGrid();
+            _statusLabel.Text = "已读取";
+            return true;
         }
 
-        private void ReadMacro()
+        private bool ReadMacro()
         {
             BridgeResult r = DeviceBridge.ReadMacro();
-            Log("读取自定义宏: " + (r.Ok ? "成功 " + r.Bytes.Length + " 字节" : "失败"));
-            if (r.Bytes != null)
-            {
-                _customMacros = CustomMacroModel.FromBytes(r.Bytes);
-                _customLoaded = true;
-                RefreshCustom();
-            }
+            bool ok = r.Ok && r.Bytes != null && r.Bytes.Length >= ProtocolConstants.CustomMacroBytes;
+            Log("读取自定义宏: " + (ok ? "成功 " + r.Bytes.Length + " 字节" : "失败 " + FailureText(r)));
+            if (!ok) return false;
+            _customMacros = CustomMacroModel.FromBytes(r.Bytes);
+            _customLoaded = true;
+            RefreshCustom();
+            return true;
         }
 
-        private void ReadDual()
+        private bool ReadDual()
         {
             BridgeResult r = DeviceBridge.ReadDualaction();
-            Log("读取双动: " + (r.Ok ? "成功 " + (r.Bytes == null ? 0 : r.Bytes.Length) + " 字节" : "失败") + " " + r.Message);
-            if (r.Bytes != null)
-            {
-                _dualModel = DualActionModel.FromBytes(r.Bytes);
-                _dualLoaded = true;
-                RefreshDual();
-            }
+            bool ok = r.Ok && r.Bytes != null && r.Bytes.Length >= ProtocolConstants.DualactionBytes;
+            Log("读取双动: " + (ok ? "成功 " + r.Bytes.Length + " 字节" : "失败 " + FailureText(r)));
+            if (!ok) return false;
+            _dualModel = DualActionModel.FromBytes(r.Bytes);
+            _dualLoaded = true;
+            RefreshDual();
+            return true;
+        }
+
+        /// <summary>读取失败的原因：优先用 gbmgr 的 message，没有就附一段原始输出方便排查。</summary>
+        private static string FailureText(BridgeResult r)
+        {
+            if (!string.IsNullOrEmpty(r.Message)) return r.Message;
+            string raw = (r.Stdout ?? "").Trim();
+            if (raw.Length == 0) raw = (r.Stderr ?? "").Trim();
+            if (raw.Length > 300) raw = raw.Substring(0, 300) + "…";
+            return "gbmgr 没有返回数据" + (raw.Length > 0 ? "：" + raw : "");
         }
 
         private void RefreshDual()
@@ -1206,10 +1396,9 @@ namespace Ps2KeymapTool
             LoadDualSelection();
         }
 
-        /// <summary>哪些层、哪些键位槽引用了这一项（键值 = 214 + 序号）。</summary>
-        private string DualUsage(int index)
+        /// <summary>哪些层、哪些键位槽用了这个键值（宏键 / 双动键通用）。</summary>
+        private string MacroUsage(int keyIndex)
         {
-            int keyIndex = 214 + index;
             List<string> hits = new List<string>();
             for (int layer = 0; layer < KeymapModel.Layers; layer++)
             {
@@ -1220,6 +1409,28 @@ namespace Ps2KeymapTool
                 }
             }
             return hits.Count == 0 ? "" : string.Join(" ", hits.ToArray());
+        }
+
+        /// <summary>哪些键位槽引用了这一项双动键（键值 = 214 + 序号）。</summary>
+        private string DualUsage(int index)
+        {
+            return MacroUsage(ProtocolConstants.DualActionKeyFirst + index);
+        }
+
+        /// <summary>宏库「挂在键」列：没挂就画个 —。</summary>
+        private static string UsageText(string usage)
+        {
+            return usage.Length == 0 ? "—" : usage;
+        }
+
+        /// <summary>宏库「内容」列的摘要：前几个动作拼成一行，超出的省略。</summary>
+        private static string StepsDigest(List<MacroStep> steps)
+        {
+            if (steps.Count == 0) return "（空）";
+            List<string> parts = new List<string>();
+            for (int i = 0; i < steps.Count && parts.Count < 7; i++) parts.Add(steps[i].Caption.Trim());
+            if (steps.Count > 7) parts.Add("…");
+            return string.Join(" → ", parts.ToArray());
         }
 
         private void LoadDualSelection()
@@ -1268,14 +1479,16 @@ namespace Ps2KeymapTool
             Log("已清空 Dual Act" + (_dualIndex + 1) + "（尚未刷入）");
         }
 
-        private void ReadOptions()
+        private bool ReadOptions()
         {
             BridgeResult r = DeviceBridge.ReadOptions();
-            Log("读取选项: " + (r.Ok ? "成功 " + (r.Bytes == null ? 0 : r.Bytes.Length) + " 字节" : "失败") + " " + r.Message);
-            if (r.Bytes == null || r.Bytes.Length < 53) return;
+            bool ok = r.Ok && r.Bytes != null && r.Bytes.Length >= 53;
+            Log("读取选项: " + (ok ? "成功 " + r.Bytes.Length + " 字节" : "失败 " + FailureText(r)));
+            if (!ok) return false;
             _options = OptionsModel.FromBytes(r.Bytes);
             RefreshOptions();
             _statusLabel.Text = "选项已读取";
+            return true;
         }
 
         private void RefreshOptions()
@@ -1457,16 +1670,16 @@ namespace Ps2KeymapTool
             }
         }
 
-        private void ReadQuickMacro()
+        private bool ReadQuickMacro()
         {
             BridgeResult r = DeviceBridge.ReadQuickMacro();
-            Log("读取快速宏: " + (r.Ok ? "成功 " + r.Bytes.Length + " 字节" : "失败"));
-            if (r.Bytes != null)
-            {
-                _qmacro = QuickMacroModel.FromReadBack(r.Bytes);
-                _quickLoaded = true;
-                RefreshQuick();
-            }
+            bool ok = r.Ok && r.Bytes != null && r.Bytes.Length >= ProtocolConstants.QuickMacroBytes;
+            Log("读取快速宏: " + (ok ? "成功 " + r.Bytes.Length + " 字节" : "失败 " + FailureText(r)));
+            if (!ok) return false;
+            _qmacro = QuickMacroModel.FromReadBack(r.Bytes);
+            _quickLoaded = true;
+            RefreshQuick();
+            return true;
         }
 
         private void SaveQuickMacro()
@@ -1544,6 +1757,7 @@ namespace Ps2KeymapTool
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     _model = KeymapModel.LoadJson(dlg.FileName);
+                    _keymapLoaded = true;
                     RefreshGrid();
                     Log("已打开 " + dlg.FileName);
                 }
@@ -1589,6 +1803,12 @@ namespace Ps2KeymapTool
 
         private void FlashToDevice()
         {
+            // 键位 / 自定义宏没读到过时界面上是整片空白，直接刷会把板内原有的一起清空，先单独提醒一句。
+            string blank = (_keymapLoaded ? "" : "键位") + (!_customLoaded ? (_keymapLoaded ? "" : "和") + "自定义宏" : "");
+            if (blank.Length > 0
+                && MessageBox.Show(blank + "还没有成功读取过，现在显示的是空白内容；继续刷写会把键盘里原有的" + blank + "全部清空。仍要继续？",
+                    "确认刷写", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
             if (MessageBox.Show("将把当前键位、双动和自定义宏写入键盘 Flash，过程中不要拔线。继续？", "确认刷写", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
             string hex = BuildHex();
             Log("进入 Bootloader...");

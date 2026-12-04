@@ -23,21 +23,41 @@ namespace Ps2KeymapTool
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // 按钮事件里没接住的异常不会传出到 Application.Run，而是交给 ThreadException：
+            // 先把异常写进文件，免得只能对着系统对话框手抄堆栈。
+            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+            {
+                WriteErrorFile(e.Exception);
+                if (MessageBox.Show("出现未处理的异常，详细信息已写入：" + ErrorFile() + Environment.NewLine + Environment.NewLine + e.Exception.Message
+                    + Environment.NewLine + Environment.NewLine + "点「确定」继续使用，点「取消」退出。",
+                    "PS2 键位读写工具", MessageBoxButtons.OKCancel, MessageBoxIcon.Error) == DialogResult.Cancel)
+                    Application.Exit();
+            };
             try
             {
                 Application.Run(new MainForm());
             }
             catch (Exception ex)
             {
-                try
-                {
-                    File.WriteAllText(Path.Combine(Path.GetTempPath(), "ps2kt_gui_error.txt"),
-                        ex.GetType().FullName + Environment.NewLine + ex.Message + Environment.NewLine + ex.StackTrace,
-                        Encoding.UTF8);
-                }
-                catch { }
+                WriteErrorFile(ex);
                 throw;
             }
+        }
+
+        private static string ErrorFile()
+        {
+            return Path.Combine(Path.GetTempPath(), "ps2kt_gui_error.txt");
+        }
+
+        private static void WriteErrorFile(Exception ex)
+        {
+            try
+            {
+                File.WriteAllText(ErrorFile(),
+                    ex.GetType().FullName + Environment.NewLine + ex.Message + Environment.NewLine + ex.StackTrace,
+                    Encoding.UTF8);
+            }
+            catch { }
         }
 
         private static void SelfTest()
@@ -185,6 +205,38 @@ namespace Ps2KeymapTool
                 if (v < f.Min || v > f.Max) throw new Exception("选项字段越界: " + f.Name + " = " + v);
                 if (f.IsChoice && Array.IndexOf(f.ChoiceValues, v) < 0 && f.Name != "灯珠数量") { }
             }
+
+            // gbmgr 返回解析（取自真板实测）：键盘没接时每条命令都回
+            // {"success":0, "message":"Error opening ps2avrGB device: ..."}，打在 stderr 上、没有 result，
+            // 必须判为失败。v1.5.0 把它当成成功，读宏时对空数据取长度直接崩溃。
+            BridgeResult noDev = new BridgeResult();
+            noDev.ExitCode = 1;
+            noDev.Stderr = "{\"success\":0, \"message\":\"Error opening ps2avrGB device: The specified device was not found\"}" + Environment.NewLine;
+            DeviceBridge.ParseOutput(noDev);
+            if (noDev.Ok || noDev.Bytes != null || noDev.Message == null || noDev.Message.IndexOf("not found") < 0)
+                throw new Exception("设备未连接的返回必须判为失败");
+            BridgeResult hexData = new BridgeResult();
+            hexData.ExitCode = 1;
+            hexData.Stdout = "{ \"success\":8, \"result\":\"d2cafec8000000003a3b51d1\" }" + Environment.NewLine;
+            DeviceBridge.ParseOutput(hexData);
+            if (!hexData.Ok || hexData.Bytes == null || hexData.Bytes.Length != 12 || hexData.Bytes[0] != 0xD2 || hexData.Bytes[11] != 0xD1)
+                throw new Exception("键位数据返回应判为成功");
+            BridgeResult arrData = new BridgeResult();
+            arrData.ExitCode = 1;
+            arrData.Stdout = "{ \"success\":3, \"result\":[53,12,0,112] }" + Environment.NewLine;
+            DeviceBridge.ParseOutput(arrData);
+            if (!arrData.Ok || arrData.Bytes == null || arrData.Bytes.Length != 4 || arrData.Bytes[3] != 112)
+                throw new Exception("选项数据返回应判为成功");
+            BridgeResult readyOk = new BridgeResult();
+            readyOk.ExitCode = 1;
+            readyOk.Stderr = "{\"success\":4, \"message\":\"complete\"}" + Environment.NewLine;
+            DeviceBridge.ParseOutput(readyOk);
+            if (!readyOk.Ok || readyOk.Message != "complete") throw new Exception("-ready 完成应判为成功");
+            BridgeResult writeFail = new BridgeResult();
+            writeFail.ExitCode = 1;
+            writeFail.Stderr = "{\"success\":0, \"message\":\"Error setting option: test\"}" + Environment.NewLine;
+            DeviceBridge.ParseOutput(writeFail);
+            if (writeFail.Ok) throw new Exception("写入失败的返回必须判为失败");
 
             // 键值 → 宏槽位（双击键帽直接改宏用）：标签必须和固件 keymap.h 的枚举对齐
             if (KeyCatalog.Label(ProtocolConstants.CustomMacroKeyFirst) != "CST Mac1") throw new Exception("CST Mac1 标签漂移: " + KeyCatalog.Label(ProtocolConstants.CustomMacroKeyFirst));

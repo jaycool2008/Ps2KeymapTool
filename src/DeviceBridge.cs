@@ -10,6 +10,7 @@ namespace Ps2KeymapTool
     public class BridgeResult
     {
         public bool Ok;
+        public bool Parsed;      // 从输出里认出了 gbmgr 的 JSON
         public string Stdout;
         public string Stderr;
         public int ExitCode;
@@ -53,32 +54,42 @@ namespace Ps2KeymapTool
             r.ExitCode = p.ExitCode;
             r.Stdout = outSb.ToString();
             r.Stderr = errSb.ToString();
+            ParseOutput(r);
+            return r;
+        }
+
+        /// <summary>
+        /// 先看 stdout；-ready / -option / -led / -uqmacro 的 JSON 打在 stderr 上、stdout 是空的，
+        /// 所以 stdout 里没认出 JSON 时再看 stderr。
+        /// </summary>
+        internal static void ParseOutput(BridgeResult r)
+        {
             ParseJson(r);
-            // 写类命令（-option / -led / -uqmacro）的 JSON 在 stderr 上，stdout 是空的
-            if (!r.Ok && r.Message == null && r.Stderr.Trim().StartsWith("{"))
+            if (!r.Parsed && (r.Stderr ?? "").Trim().StartsWith("{"))
             {
                 r.Stdout = r.Stderr;
                 ParseJson(r);
             }
-            return r;
         }
 
         private static void ParseJson(BridgeResult r)
         {
-            string text = r.Stdout.Trim();
+            string text = (r.Stdout ?? "").Trim();
             if (text.Length == 0) { r.Ok = r.ExitCode == 0; return; }
             JavaScriptSerializer ser = new JavaScriptSerializer();
             try
             {
                 Dictionary<string, object> root = ser.DeserializeObject(text) as Dictionary<string, object>;
                 if (root == null) return;
+                r.Parsed = true;
                 if (root.ContainsKey("message")) r.Message = Convert.ToString(root["message"]);
+                // gbmgr 出错时同样回 JSON，只是 success 为 0、没有 result：
+                // {"success":0, "message":"Error opening ps2avrGB device: The specified device was not found"}
+                // 所以成败看 success，不能因为 JSON 解析出来了就当成功。
+                object code;
+                if (root.TryGetValue("success", out code)) r.Ok = Convert.ToInt32(code) != 0;
                 object res;
-                if (!root.TryGetValue("result", out res) || res == null)
-                {
-                    r.Ok = true;
-                    return;
-                }
+                if (!root.TryGetValue("result", out res) || res == null) return;
                 string hex = res as string;
                 if (hex != null)
                 {
@@ -94,11 +105,13 @@ namespace Ps2KeymapTool
                         for (int i = 0; i < arr.Count; i++) r.Bytes[i] = Convert.ToByte(arr[i]);
                     }
                 }
-                r.Ok = true;
+                // 带着 result 数据回来的就是读到了：各读取命令的 success 码不同（键位 8、宏 9、双动 10 …），不逐个核对。
+                if (r.Bytes != null) r.Ok = true;
             }
             catch
             {
                 r.Ok = false;
+                r.Parsed = false;
                 r.Message = "返回解析失败";
             }
         }
