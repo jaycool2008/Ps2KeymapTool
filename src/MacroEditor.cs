@@ -1017,7 +1017,7 @@ namespace Ps2KeymapTool
                 if ((GetAsyncKeyState(VkF10) & 0x8000) != 0) Finish();
             };
             Shown += delegate { Start(); };
-            FormClosing += delegate { Stop(); };
+            FormClosing += delegate { Stop(); RestoreHidden(); };
         }
 
         private void Start()
@@ -1043,6 +1043,19 @@ namespace Ps2KeymapTool
             {
                 UnhookWindowsHookEx(_hook);
                 _hook = IntPtr.Zero;
+            }
+        }
+
+        /// <summary>把录制期间隐藏的窗口（主界面、宏编辑器）显示回来，否则点取消后主界面不回来，看起来像程序退出了。</summary>
+        private void RestoreHidden()
+        {
+            foreach (Form f in _hidden)
+            {
+                if (f != null && f != this && (f.Tag as string) == "rec_hidden")
+                {
+                    f.Tag = null;
+                    f.Show();
+                }
             }
         }
 
@@ -1416,6 +1429,7 @@ namespace Ps2KeymapTool
             dlg.ShowDialog();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Show();
+            if (Owner != null && !Owner.Visible) Owner.Show();   // 保险：录制窗口无论怎么关的，主界面都得回来
             Activate();
             BringToFront();
             if (dlg.DialogResult != DialogResult.OK || dlg.Steps.Count == 0)
